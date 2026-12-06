@@ -210,6 +210,9 @@ async def run(args):
     if args.offline_voter and not args.restart:
         raise ValueError("--offline-voter requires --restart")
     observe = args.load or args.probe_seconds
+    if args.require_adaptive_batch and (not args.checkpoint_age_ms or args.batch < 2
+                                        or not args.stall_ms or observe):
+        raise ValueError("--require-adaptive-batch requires an adaptive cutoff with a batch limit above one")
     if args.restart and (not args.stall_ms or observe):
         raise ValueError("restart smoke needs a primary cut")
     if args.private_proof and (not args.stall_ms or not args.batch or args.slot_ms != 300 or
@@ -418,6 +421,17 @@ async def run(args):
             if await p.wait():raise RuntimeError("Agave proof verification failed")
             if args.stall_ms and not observe:
                 evidence = json.loads((args.directory/"client/handover.json").read_text())
+                if args.checkpoint_age_ms:
+                    sizes = {}
+                    for line in (args.output/"client.log").read_text().splitlines():
+                        if line.startswith("COMPACT "):
+                            _, count, _, slot = line.split()
+                            count = int(count)
+                            if sizes.setdefault(slot, count) != count or not 1 <= count <= args.batch:
+                                raise RuntimeError(f"invalid adaptive checkpoint size at native slot {slot}")
+                    if args.require_adaptive_batch and not any(count > 1 for count in sizes.values()):
+                        raise RuntimeError("adaptive cutoff verified no multi-block checkpoint")
+                    evidence["checkpoint_sizes"] = sizes
                 evidence["fault_monotonic_ns"] = fault_times
                 evidence["stall_ms"] = args.stall_ms
                 evidence["blocks_per_checkpoint"] = args.batch
@@ -557,6 +571,8 @@ if __name__=="__main__":
     parser.add_argument("--site-bps",type=int,default=0,help="shared loopback egress cap for original payloads")
     parser.add_argument("--publish-events",action="store_true",help="publish offers on validated LAN finality events")
     parser.add_argument("--checkpoint-age-ms",type=int,default=0,help="flush a short checkpoint after this age")
+    parser.add_argument("--require-adaptive-batch",action="store_true",
+                        help="require a multi-block checkpoint in the adaptive cutoff")
     parser.add_argument("--private-proof",action="store_true",help="verify a client-only native proof before cutting the primary")
     parser.add_argument("--uncoordinated",action="store_true",help="allow all LAN checkpoint offers and observe the natural cutoff race")
     parser.add_argument("--race-seal",action="store_true",help="trigger the cut during a trailing checkpoint offer")

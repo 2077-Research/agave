@@ -20,6 +20,7 @@ use {
         shred::{Shred, Shredder},
     },
     solana_runtime::checkpoint::CheckpointPolicy,
+    self::replay::Preparation,
     std::{
         collections::{BTreeMap, BTreeSet},
         fmt,
@@ -118,6 +119,7 @@ struct History {
     blocks: BTreeMap<Block, Admitted>,
     extended: BTreeSet<Block>,
     proposals: BTreeMap<Block, recovery::Proposal>,
+    checkpoint_batches: BTreeMap<Block, CheckpointBatch>,
 }
 
 // The offer cache is speculative. Native admission separately retains the
@@ -144,6 +146,11 @@ struct Offer {
 struct Cadence {
     blocks: u32,
     age: Duration,
+}
+
+struct CheckpointBatch {
+    bytes: Arc<Vec<u8>>,
+    count: u32,
 }
 
 enum Checkpoint {
@@ -289,48 +296,78 @@ impl Replica {
             })
     }
 
-    fn checkpoint(&self, parent: Block) -> Checkpoint {
+    fn checkpoint(
+        &self,
+        parent: Block,
+        batches: &mut BTreeMap<Block, CheckpointBatch>,
+    ) -> Checkpoint {
+        let Some(cadence) = &self.cadence else {
+            return self.ready_offer(parent).map_or(Checkpoint::Waiting, |offer| {
+                Checkpoint::Ready(offer.bytes)
+            });
+        };
+        let Some(source) = &self.source else {
+            return Checkpoint::Waiting;
+        };
+        // Keep the exact range stable from its release through proposal, even
+        // if more one-block offers finish replay while this range is pending.
+        let limit = if let Some(batch) = batches.get(&parent) {
+            match source.prepare(parent, &batch.bytes) {
+                Preparation::Ready(..) => return Checkpoint::Ready(batch.bytes.clone()),
+                Preparation::Pending(_) => return Checkpoint::Waiting,
+                Preparation::Invalid => {
+                    let shorter = batch.count - 1;
+                    batches.remove(&parent);
+                    shorter
+                }
+            }
+        } else {
+            cadence.blocks
+        };
         let Some(first) = self.ready_offer(parent) else {
             return Checkpoint::Waiting;
         };
-        let Some(cadence) = &self.cadence else {
-            return Checkpoint::Ready(first.bytes);
-        };
-        // One-block offers let any leader form a contiguous batch from the
-        // actual parent, independent of earlier leaders' batch sizes.
-        let mut last = first.clone();
-        let mut count = 1;
-        while count < cadence.blocks {
-            let Some(next) = self.ready_offer(last.last) else {
-                break;
-            };
-            last = next;
-            count += 1;
+        if limit == 0 {
+            return Checkpoint::Waiting;
         }
         let remaining = cadence.age.saturating_sub(first.received.elapsed());
-        if count < cadence.blocks && !remaining.is_zero() {
+        let mut range = vec![first];
+        while range.len() < limit as usize {
+            let Some(next) = self.ready_offer(range.last().unwrap().last) else {
+                break;
+            };
+            range.push(next);
+        }
+        if limit == cadence.blocks && range.len() < limit as usize && !remaining.is_zero() {
             return Checkpoint::Holding(remaining);
         }
-        if count == 1 {
-            return Checkpoint::Ready(first.bytes);
+        for (index, last) in range.into_iter().enumerate().rev() {
+            let count = index as u32 + 1;
+            let bytes = if count == 1 {
+                last.bytes
+            } else {
+                let Ok(Some(mut seal)) = stream::Seal::decode(&last.bytes) else {
+                    continue;
+                };
+                seal.parent = parent;
+                seal.count = count;
+                let Ok(wire) = seal.encode() else {
+                    continue;
+                };
+                Arc::new(wire)
+            };
+            let status = source.prepare(parent, &bytes);
+            if matches!(status, Preparation::Invalid) {
+                continue;
+            }
+            batches.insert(parent, CheckpointBatch { count, bytes: bytes.clone() });
+            return if matches!(status, Preparation::Ready(..)) {
+                Checkpoint::Ready(bytes)
+            } else {
+                Checkpoint::Waiting
+            };
         }
-        let Ok(Some(mut seal)) = stream::Seal::decode(&last.bytes) else {
-            return Checkpoint::Waiting;
-        };
-        seal.parent = parent;
-        seal.count = count;
-        if let (Some(source), Ok(wire)) = (&self.source, seal.encode())
-            && source.request(parent, &wire, None).is_ok()
-        {
-            return Checkpoint::Ready(Arc::new(wire));
-        }
-        // The age limit has made the first replayed block eligible even if
-        // source replay is still preparing the larger range.
-        if remaining.is_zero() {
-            Checkpoint::Ready(first.bytes)
-        } else {
-            Checkpoint::Holding(remaining)
-        }
+        Checkpoint::Waiting
     }
 
     fn offer_parents(&self) -> Vec<Block> {
@@ -700,11 +737,14 @@ impl Replica {
         self.offers.lock().unwrap().retain(|parent, _| {
             !state.recovering && (parent.slot > state.head.slot || *parent == state.head)
         });
+        history.checkpoint_batches.retain(|parent, _| {
+            !state.recovering && (parent.slot > state.head.slot || *parent == state.head)
+        });
     }
 }
 impl CheckpointPolicy for Replica {
     fn checkpoint_delay(&self, parent: Block) -> Option<Duration> {
-        let history = self.history.lock().unwrap();
+        let mut history = self.history.lock().unwrap();
         let head = if parent.slot < self.start {
             self.replay.lock().unwrap().anchor()
         } else {
@@ -714,7 +754,7 @@ impl CheckpointPolicy for Replica {
             }
             state.head
         };
-        match self.checkpoint(head) {
+        match self.checkpoint(head, &mut history.checkpoint_batches) {
             Checkpoint::Waiting => None,
             Checkpoint::Holding(delay) => Some(delay),
             Checkpoint::Ready(_) => Some(Duration::ZERO),
@@ -761,7 +801,7 @@ impl CheckpointPolicy for Replica {
                 return control::wrap(&normal, control::ENTER, &key(head), &cert);
             }
         }
-        let offer = match self.checkpoint(head) {
+        let offer = match self.checkpoint(head, &mut history.checkpoint_batches) {
             Checkpoint::Ready(bytes) => Some(bytes),
             _ => None,
         };

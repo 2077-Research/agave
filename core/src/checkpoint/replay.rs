@@ -36,6 +36,13 @@ enum State {
     Ready(Block, Option<ApplicationBank>),
     Invalid,
 }
+
+pub(super) enum Preparation {
+    Pending(Option<Block>),
+    Ready(Block, Option<ApplicationBank>),
+    Invalid,
+}
+
 pub(super) struct SourceReplay {
     states: Arc<Mutex<BTreeMap<Key, State>>>,
     wake: Sender<()>,
@@ -88,6 +95,20 @@ impl SourceReplay {
         raw: &[u8],
         wan: Option<Block>,
     ) -> Result<(Block, Option<ApplicationBank>)> {
+        match self.prepare(parent, raw) {
+            Preparation::Ready(head, bank) => Ok((head, bank)),
+            Preparation::Invalid => anyhow::bail!("invalid source checkpoint"),
+            Preparation::Pending(missing) => {
+                if let (Some(id), Some(source)) = (wan, missing) {
+                    stream::trace_pair("blocked", id, source);
+                }
+                anyhow::bail!("source replay pending");
+            }
+        }
+    }
+
+    /// Schedule replay if necessary and report the current result.
+    pub(super) fn prepare(&self, parent: Block, raw: &[u8]) -> Preparation {
         let key = (parent, solana_sha256_hasher::hash(raw));
         let mut states = self.states.lock().unwrap();
         match states.entry(key).or_insert_with(|| {
@@ -97,14 +118,9 @@ impl SourceReplay {
                 missing: None,
             }
         }) {
-            State::Ready(head, bank) => Ok((*head, bank.clone())),
-            State::Invalid => anyhow::bail!("invalid source checkpoint"),
-            State::Pending { missing, .. } => {
-                if let (Some(id), Some(source)) = (wan, *missing) {
-                    stream::trace_pair("blocked", id, source);
-                }
-                anyhow::bail!("source replay pending");
-            }
+            State::Ready(head, bank) => Preparation::Ready(*head, bank.clone()),
+            State::Invalid => Preparation::Invalid,
+            State::Pending { missing, .. } => Preparation::Pending(*missing),
         }
     }
 
@@ -257,6 +273,7 @@ impl Worker {
                     Err(err) => {
                         log::warn!("invalid source checkpoint: {err:#}");
                         *state = State::Invalid;
+                        let _ = self.proposal_update.try_send(());
                     }
                 }
                 drop(jobs);
@@ -538,4 +555,87 @@ pub(super) fn restore_source(replay: &PrimaryReplay, custody: &Custody, last: Bl
         cursor = id;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use {
+        super::*,
+        crate::checkpoint::{Cadence, Checkpoint, OfferDecision, Replica},
+        solana_entry::block_component::BlockFinalizationCert,
+        std::time::Instant,
+    };
+
+    #[test]
+    fn expired_batch_waits_for_its_exact_range_to_finish_replay() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let genesis = solana_ledger::genesis_utils::create_genesis_config(100_000_000);
+        let genesis_path = dir.path().join("genesis");
+        solana_ledger::blockstore::create_new_ledger(
+            &genesis_path,
+            &genesis.genesis_config,
+            solana_genesis_utils::MAX_GENESIS_ARCHIVE_UNPACKED_SIZE,
+            Default::default(),
+        )?;
+        let replay = PrimaryReplay::from_genesis(&genesis_path, &dir.path().join("replay"))?;
+        let anchor = replay.anchor();
+        let wan = Arc::new(Blockstore::open(&dir.path().join("wan"))?);
+        let mut replica = Replica::new(1, wan, dir.path().join("custody"), replay)?;
+        let (wake, _requests) = crossbeam_channel::bounded(1);
+        let states = Arc::new(Mutex::new(BTreeMap::new()));
+        replica.source = Some(SourceReplay {
+            states: states.clone(),
+            wake,
+            finality: Arc::default(),
+        });
+        replica.cadence = Some(Cadence {
+            blocks: 8,
+            age: Duration::from_millis(450),
+        });
+
+        let offer = |parent, last| -> Result<()> {
+            let bytes = Arc::new(
+                Seal {
+                    parent,
+                    last,
+                    count: 1,
+                    certificate: BlockFinalizationCert::new_for_tests(),
+                }
+                .encode()?,
+            );
+            assert_eq!(
+                replica.offer(parent, last, bytes.clone()),
+                OfferDecision::Retained
+            );
+            states.lock().unwrap().insert(
+                (parent, solana_sha256_hasher::hash(&bytes)),
+                State::Ready(last, None),
+            );
+            Ok(())
+        };
+        let first = Block::new_unique(anchor.slot + 1);
+        let second = Block::new_unique(first.slot + 1);
+        let third = Block::new_unique(second.slot + 1);
+        offer(anchor, first)?;
+        offer(first, second)?;
+        replica.offers.lock().unwrap().get_mut(&anchor).unwrap()[0].received =
+            Instant::now() - Duration::from_secs(1);
+
+        let select = || {
+            replica.checkpoint(anchor, &mut replica.history.lock().unwrap().checkpoint_batches)
+        };
+        assert!(matches!(select(), Checkpoint::Waiting));
+        let chosen = replica.history.lock().unwrap().checkpoint_batches[&anchor].bytes.clone();
+        let seal = Seal::decode(&chosen)?.unwrap();
+        assert_eq!((seal.parent, seal.last, seal.count), (anchor, second, 2));
+
+        offer(second, third)?;
+        assert!(matches!(select(), Checkpoint::Waiting));
+        states.lock().unwrap().insert(
+            (anchor, solana_sha256_hasher::hash(&chosen)),
+            State::Ready(second, None),
+        );
+        assert!(matches!(select(), Checkpoint::Ready(bytes) if bytes == chosen));
+        Ok(())
+    }
 }

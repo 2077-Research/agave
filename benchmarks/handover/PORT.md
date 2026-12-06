@@ -4,7 +4,7 @@ Paired transport gives each WAN validator one configured LAN sender. A sender fo
 
 Certified offers travel separately. The LAN source sidecar can publish from a validated native finality event once it has the required block ancestry. It also scans the rooted ledger to catch up after startup or missed events. WAN validators can fetch an offer from their peers by exact application parent. A peer serves an offer after local replay and checks complete. The WAN leader can use a ready offer for its current parent, and every protective vote still passes native admission.
 
-Fixed cadence uses the configured number of LAN blocks per checkpoint. In age mode, the LAN sends certified one-block offers. The WAN leader groups locally ready offers into a contiguous range of at most the configured size, or proposes a shorter ready range when its oldest offer reaches the age limit. Takeover still requires the existing stall certificate for the exact hard head.
+Fixed cadence uses the configured number of LAN blocks per checkpoint. In age mode, the LAN sends certified one-block offers. The WAN leader selects a contiguous range once it reaches the configured size or its oldest offer reaches the age limit. That exact range stays selected for its application parent while the combined proof replays. A rejected range can be shortened and rechecked. Takeover still requires the existing stall certificate for the exact hard head.
 
 Checkpoint replay wakes the scheduled WAN leader while its native block is open. Once the native parent is confirmed and the slot has started, the leader can complete that block early with the checkpoint. The existing selection and admission rules apply at completion, including takeover priority for the exact hard head. A sealed block stays immutable, and a later offer can use the next eligible native slot.
 
@@ -13,6 +13,10 @@ The offer receiver returns the offered block ID once it retains the offer or fin
 ## Early proposal regression
 
 In three seeded loopback cutoffs with a 12-second stall window, voter 0 repaired the offer after the cut and carried it at native slot 20. Voter 4 was the only direct recipient and its next leader slot was 44. The matching proposal entered block assembly 152, 223, and 116 ms before its ordinary local block timeout. Both clients preserved the hard checkpoint and verified the recovery transfer in all three trials. Verified takeover took 13.16, 13.25, and 13.35 seconds from the cut.
+
+## Adaptive batching regression
+
+A cutoff after the early-proposal change produced 24 single-block checkpoints with the batch limit set to eight and the age limit set to 450 ms. The selector used the first block whenever combined replay was still pending at age expiry. With the selected range held through replay, two reruns at the same settings verified seven two-block checkpoints, two three-block checkpoints, and two eight-block checkpoints in total. Both reruns preserved the clients' hard history and verified execution in a new recovery successor.
 
 ## Loopback results
 
@@ -61,7 +65,8 @@ python3 "$package/handover.py" "$work/turbine" \
 python3 "$package/handover.py" "$work/pair-out" \
     --transport paired --drop-pair 0 --repair-offers --site-bps 100000000 --seed 2077 --stall-ms 2000 --trials 2
 python3 "$package/smoke.py" "$work/age" \
-    --transport paired --repair-offers --publish-events --batch 8 --checkpoint-age-ms 450 --stall-ms 12000
+    --transport paired --repair-offers --publish-events --batch 8 --checkpoint-age-ms 450 \
+    --require-adaptive-batch --stall-ms 12000 --seed 2077
 python3 "$package/smoke.py" "$work/age-full" \
     --transport paired --repair-offers --publish-events --batch 2 --checkpoint-age-ms 4000 --stall-ms 12000
 for batch in 1 8; do
