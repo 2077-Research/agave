@@ -1,0 +1,1513 @@
+{
+  "environment": "Single-host Linux loopback; 300 ms target slot; clock deltas are observed samples.",
+  "final_fixture": {
+    "seeded_offer_isolation": {
+      "coordinated": false,
+      "binary_sha256": {
+        "checkpoint-host": "9b2c42a7cf50748490181a3775a1bc51aa26d3c78fde6fad1b736551aeeda95b",
+        "agave-validator": "afa3b432ab0df83c29b5431281a09245920b4ebd38ebe21d557280373ed3b4b3"
+      },
+      "trials": [
+        {
+          "name": "12000ms-1",
+          "stall_ms": 12000,
+          "exit_code": 0,
+          "authority_verified_s": 13.075291,
+          "recovery_ready_s": 13.171195,
+          "takeover_s": 13.171402,
+          "successor_s": 13.662437,
+          "takeover_application_slot": 23,
+          "private": {
+            "native_slot": 12,
+            "native_id": "HyNUVyRJTQtfvWkNuxtrdPEfWJieqJuTXiPeqyjXXg1P",
+            "application_slot": 19,
+            "application_id": "iXYp4oKsRxos6mvUPDr7nMmgAEmgcNfRR9a1HqcKXSD",
+            "funding_slot": 19,
+            "signature": "3gh7V2tbMATiXtXF51rmpXF9HwJ5Ph8G8bfW2bE522VEGtTVFpu2yssp11XJFwsHY1FUzmEobqcwvcW8PDLK9k4E",
+            "file": "0-Bw6ZzmjBWkMu5uqUoFdUjJzJCE3VrPFr9gJWAsibBbm4",
+            "funding_recipient": "2V3jeYasK3ABPwrTWTKaD2BxQfER23PMPEXMcd4ZwRuW"
+          },
+          "trailing_offer": {
+            "slot": 23,
+            "block_id": "FiCweqvieDVNqJMNsQf5GZHw42KDYdbLW4KeWj3Wy6QC",
+            "offered_unix_ns": {
+              "4": 1796574330157267854
+            },
+            "direct_recipients": [
+              "4"
+            ]
+          },
+          "offer_repair": {
+            "carrier_slot": 18,
+            "carrier_id": "5KZbqB5Kh1PSagunaWHmFfsztsXb2HFsautLRrGYwmBr",
+            "leader": 1,
+            "origin_next_slot": 44,
+            "carrier_trace_s_from_cut": {
+              "offer-repaired": 0.267978,
+              "ready": 0.271041,
+              "checkpoint-proposed": 0.452202,
+              "checkpoint-applied": 0.576499
+            }
+          },
+          "voters": {
+            "0": {
+              "received": -0.604414,
+              "executed": -0.595307,
+              "offered": null,
+              "offer-repaired": 0.261339,
+              "ready": 0.264427,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.506604,
+              "authority_applied_s": 12.665947,
+              "stall_signed_s": 12.522676,
+              "stall_elapsed_s": 12.016082
+            },
+            "1": {
+              "received": -0.612989,
+              "executed": -0.605137,
+              "offered": null,
+              "offer-repaired": 0.267978,
+              "ready": 0.271041,
+              "checkpoint-proposed": 0.452202,
+              "checkpoint_applied_s": 0.576548,
+              "authority_applied_s": 12.738087,
+              "stall_signed_s": 12.592636,
+              "stall_elapsed_s": 12.016098
+            },
+            "2": {
+              "received": -0.611584,
+              "executed": -0.603034,
+              "offered": null,
+              "offer-repaired": 0.270016,
+              "ready": 0.27173,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.501832,
+              "authority_applied_s": 12.665906,
+              "stall_signed_s": 12.517796,
+              "stall_elapsed_s": 12.015973
+            },
+            "3": {
+              "received": -0.613005,
+              "executed": -0.600663,
+              "offered": null,
+              "offer-repaired": 0.263398,
+              "ready": 0.264813,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.506603,
+              "authority_applied_s": 12.661043,
+              "stall_signed_s": 12.522679,
+              "stall_elapsed_s": 12.016085
+            },
+            "4": {
+              "received": -0.612855,
+              "executed": -0.603886,
+              "offered": -0.277288,
+              "offer-repaired": null,
+              "ready": -0.276212,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.506612,
+              "authority_applied_s": 12.665905,
+              "stall_signed_s": 12.522681,
+              "stall_elapsed_s": 12.016078
+            }
+          }
+        },
+        {
+          "name": "12000ms-2",
+          "stall_ms": 12000,
+          "exit_code": 0,
+          "authority_verified_s": 13.21815,
+          "recovery_ready_s": 13.279946,
+          "takeover_s": 13.280092,
+          "successor_s": 13.792061,
+          "takeover_application_slot": 23,
+          "private": {
+            "native_slot": 13,
+            "native_id": "FD5K4tLX3yT4BeKEx1oHaH6tTeNQcfZStESQP1VaZ6Wg",
+            "application_slot": 19,
+            "application_id": "GmPeXYhLRpnovfogvHrRhCEJfqzcoBsnhMq6wSzbvT86",
+            "funding_slot": 19,
+            "signature": "38gvEatm6Ekhc6UNRXaD95afEJjsTcnkdntWdEL1Tn7eYbM4ubRmDmVRSVyJBNePMRQgFX9Tib5q8nHD4Bgh4149",
+            "file": "0-5e5Bg3qSncpbtxeev4zhXAb1nt3u6DX1MAbjuyDXWyd6",
+            "funding_recipient": "D4zGPChP1e8WCRY2VFWc93y6qwNsPcMBeHbpEdhbkYpG"
+          },
+          "trailing_offer": {
+            "slot": 23,
+            "block_id": "2NKiEDgwTVJKEFQko4JQzYgHYRfgoKhcctD3Yz37L7ck",
+            "offered_unix_ns": {
+              "4": 1796574364446609682
+            },
+            "direct_recipients": [
+              "4"
+            ]
+          },
+          "offer_repair": {
+            "carrier_slot": 18,
+            "carrier_id": "4n4dPCYphjxDtsZGtLQr5uwsK5Pvs3T5CPi3SRVK1sqZ",
+            "leader": 1,
+            "origin_next_slot": 44,
+            "carrier_trace_s_from_cut": {
+              "offer-repaired": 0.207068,
+              "ready": 0.210235,
+              "checkpoint-proposed": 0.325235,
+              "checkpoint-applied": 0.566506
+            }
+          },
+          "voters": {
+            "0": {
+              "received": -0.42529,
+              "executed": -0.421412,
+              "offered": null,
+              "offer-repaired": 0.192319,
+              "ready": 0.19553,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.511581,
+              "authority_applied_s": 12.799208,
+              "stall_signed_s": 12.527359,
+              "stall_elapsed_s": 12.015785
+            },
+            "1": {
+              "received": -0.425292,
+              "executed": -0.421271,
+              "offered": null,
+              "offer-repaired": 0.207068,
+              "ready": 0.210235,
+              "checkpoint-proposed": 0.325235,
+              "checkpoint_applied_s": 0.56653,
+              "authority_applied_s": 12.871087,
+              "stall_signed_s": 12.587014,
+              "stall_elapsed_s": 12.020491
+            },
+            "2": {
+              "received": -0.42529,
+              "executed": -0.420186,
+              "offered": null,
+              "offer-repaired": 0.198451,
+              "ready": 0.199819,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.516061,
+              "authority_applied_s": 12.794321,
+              "stall_signed_s": 12.532249,
+              "stall_elapsed_s": 12.016195
+            },
+            "3": {
+              "received": -0.425289,
+              "executed": -0.42117,
+              "offered": null,
+              "offer-repaired": 0.207385,
+              "ready": 0.208513,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.516054,
+              "authority_applied_s": 12.799259,
+              "stall_signed_s": 12.53225,
+              "stall_elapsed_s": 12.016203
+            },
+            "4": {
+              "received": -0.425289,
+              "executed": -0.421537,
+              "offered": -0.154189,
+              "offer-repaired": null,
+              "ready": -0.151808,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.516109,
+              "authority_applied_s": 12.799208,
+              "stall_signed_s": 12.53226,
+              "stall_elapsed_s": 12.016167
+            }
+          }
+        }
+      ],
+      "seed": 2077,
+      "trailing_offer_voter": 4,
+      "matching_leader_assignments": 128
+    },
+    "combined_offer_isolation": {
+      "coordinated": false,
+      "binary_sha256": {
+        "checkpoint-host": "9b2c42a7cf50748490181a3775a1bc51aa26d3c78fde6fad1b736551aeeda95b",
+        "agave-validator": "afa3b432ab0df83c29b5431281a09245920b4ebd38ebe21d557280373ed3b4b3"
+      },
+      "trials": [
+        {
+          "name": "12000ms-1",
+          "stall_ms": 12000,
+          "exit_code": 0,
+          "authority_verified_s": 13.163415,
+          "recovery_ready_s": 13.232611,
+          "takeover_s": 13.232777,
+          "successor_s": 13.735352,
+          "takeover_application_slot": 27,
+          "private": {
+            "native_slot": 14,
+            "native_id": "BzrtvnuxXf26egNtMy8DCzfZ9DjPUNCuEyBX7epRoVdb",
+            "application_slot": 23,
+            "application_id": "3QtNHhvJta4RDaN67CkD3Yo4kJhH56vRU1U8HK1rSvyi",
+            "funding_slot": 22,
+            "signature": "1wocJPvcFVi2oh6s6piyhZPJ8xMw5QnEPX4hTNDen3uLGUYna4h94cduV4KHVTNnHnakcSoKrbV2Yc5hsVjCfZR",
+            "file": "0-5CyoHQe7p4z42sobi8MJyBb4pgr55N9eA7zY6pymMjYH",
+            "funding_recipient": "ZQ3zqjtKA1gJx4XitjHG1nVLuS6weTbodEHpWWn13cG"
+          },
+          "trailing_offer": {
+            "slot": 27,
+            "block_id": "3feT9QwG5rvJNxzqaEe1AsUKZTGmR73dCJLobm3N4mjH",
+            "offered_unix_ns": {
+              "4": 1796574906212142271
+            },
+            "direct_recipients": [
+              "4"
+            ]
+          },
+          "offer_repair": {
+            "carrier_slot": 19,
+            "carrier_id": "DrxpzRFeyhwKWTjshKyziMidSkHLQ97bBtrbg7gW5Zga",
+            "leader": 1,
+            "origin_next_slot": 44,
+            "carrier_trace_s_from_cut": {
+              "offer-repaired": 0.270655,
+              "ready": 0.273713,
+              "checkpoint-proposed": 0.310762,
+              "checkpoint-applied": 0.536039
+            }
+          },
+          "voters": {
+            "0": {
+              "received": -0.373465,
+              "executed": -0.368537,
+              "offered": null,
+              "offer-repaired": 0.275239,
+              "ready": 0.276481,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.521343,
+              "authority_applied_s": 12.773608,
+              "stall_signed_s": 12.53706,
+              "stall_elapsed_s": 12.015725
+            },
+            "1": {
+              "received": -0.338702,
+              "executed": -0.328037,
+              "offered": null,
+              "offer-repaired": 0.270655,
+              "ready": 0.273713,
+              "checkpoint-proposed": 0.310762,
+              "checkpoint_applied_s": 0.536067,
+              "authority_applied_s": 12.855902,
+              "stall_signed_s": 12.557028,
+              "stall_elapsed_s": 12.02097
+            },
+            "2": {
+              "received": -0.348559,
+              "executed": -0.341496,
+              "offered": null,
+              "offer-repaired": 0.272402,
+              "ready": 0.273777,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.521343,
+              "authority_applied_s": 12.778579,
+              "stall_signed_s": 12.542111,
+              "stall_elapsed_s": 12.020776
+            },
+            "3": {
+              "received": -0.353698,
+              "executed": -0.344267,
+              "offered": null,
+              "offer-repaired": 0.255145,
+              "ready": 0.256321,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.526041,
+              "authority_applied_s": 12.778574,
+              "stall_signed_s": 12.542109,
+              "stall_elapsed_s": 12.016076
+            },
+            "4": {
+              "received": -0.37293,
+              "executed": -0.362235,
+              "offered": -0.368679,
+              "offer-repaired": null,
+              "ready": -0.360795,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.521337,
+              "authority_applied_s": 12.778579,
+              "stall_signed_s": 12.542116,
+              "stall_elapsed_s": 12.020787
+            }
+          }
+        }
+      ],
+      "seed": 2077,
+      "trailing_offer_voter": 4
+    },
+    "offer_isolation": {
+      "coordinated": false,
+      "binary_sha256": {
+        "checkpoint-host": "9b2c42a7cf50748490181a3775a1bc51aa26d3c78fde6fad1b736551aeeda95b",
+        "agave-validator": "afa3b432ab0df83c29b5431281a09245920b4ebd38ebe21d557280373ed3b4b3"
+      },
+      "trials": [
+        {
+          "name": "12000ms-1",
+          "stall_ms": 12000,
+          "exit_code": 0,
+          "authority_verified_s": 13.241177,
+          "recovery_ready_s": 13.333158,
+          "takeover_s": 13.333397,
+          "successor_s": 14.108297,
+          "takeover_application_slot": 27,
+          "private": {
+            "native_slot": 14,
+            "native_id": "8XxxWCfuCzQ7Admnq2P86oyz8q5DbsPGUCCuCT3xU3NB",
+            "application_slot": 23,
+            "application_id": "XujRwfRYVx8kSjo3p47oDAUCdMPpccKHfET6mDMP7jz",
+            "funding_slot": 23,
+            "signature": "2Lgi2kfUrdvc1EcfDXAjMdj1mgBtuDsgZpHrBH74ZRscaAE5AA9WhS2r1bjSmzPLBomGasgUymUP4TjUuCWWR1MB",
+            "file": "0-JAWGhsjNax11XhefPXNPPRebKpUwYep3ciFSZjK5VA4s",
+            "funding_recipient": "AHg5qEHGguLj4KLihV9XxMKe2h6nx2nZfu9kFm8GKeEZ"
+          },
+          "trailing_offer": {
+            "slot": 27,
+            "block_id": "9FRn4mEa4WRd8XL2t3PLWKz9L83xbVVFvgfwiq5UECDN",
+            "offered_unix_ns": {
+              "4": 1796574295290442480
+            },
+            "direct_recipients": [
+              "4"
+            ]
+          },
+          "offer_repair": {
+            "carrier_slot": 19,
+            "carrier_id": "48h2bX8L5W4SGfWJzRkzcgq31wcDtB9TiWomdPstRGJ9",
+            "leader": 1,
+            "origin_next_slot": 108,
+            "carrier_trace_s_from_cut": {
+              "offer-repaired": 0.264968,
+              "ready": 0.266096,
+              "checkpoint-proposed": 0.347228,
+              "checkpoint-applied": 0.572594
+            }
+          },
+          "voters": {
+            "0": {
+              "received": -0.449965,
+              "executed": -0.442444,
+              "offered": null,
+              "offer-repaired": 0.267527,
+              "ready": 0.27056,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.555336,
+              "authority_applied_s": 12.853896,
+              "stall_signed_s": 12.57616,
+              "stall_elapsed_s": 12.020835
+            },
+            "1": {
+              "received": -0.449969,
+              "executed": -0.441558,
+              "offered": null,
+              "offer-repaired": 0.264968,
+              "ready": 0.266096,
+              "checkpoint-proposed": 0.347228,
+              "checkpoint_applied_s": 0.572636,
+              "authority_applied_s": 12.9346,
+              "stall_signed_s": 12.591101,
+              "stall_elapsed_s": 12.018479
+            },
+            "2": {
+              "received": -0.449962,
+              "executed": -0.439973,
+              "offered": null,
+              "offer-repaired": 0.254425,
+              "ready": 0.256776,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.555339,
+              "authority_applied_s": 12.859072,
+              "stall_signed_s": 12.576161,
+              "stall_elapsed_s": 12.020832
+            },
+            "3": {
+              "received": -0.449909,
+              "executed": -0.441534,
+              "offered": null,
+              "offer-repaired": 0.251502,
+              "ready": 0.252912,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.555335,
+              "authority_applied_s": 12.859072,
+              "stall_signed_s": 12.57119,
+              "stall_elapsed_s": 12.015865
+            },
+            "4": {
+              "received": -0.454859,
+              "executed": -0.447487,
+              "offered": -0.184093,
+              "offer-repaired": null,
+              "ready": -0.180926,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.555797,
+              "authority_applied_s": 12.859085,
+              "stall_signed_s": 12.576269,
+              "stall_elapsed_s": 12.020503
+            }
+          }
+        }
+      ],
+      "trailing_offer_voter": 4
+    },
+    "disabled_pair": {
+      "coordinated": true,
+      "binary_sha256": {
+        "checkpoint-host": "9b2c42a7cf50748490181a3775a1bc51aa26d3c78fde6fad1b736551aeeda95b",
+        "agave-validator": "afa3b432ab0df83c29b5431281a09245920b4ebd38ebe21d557280373ed3b4b3"
+      },
+      "trials": [
+        {
+          "name": "2000ms-1",
+          "stall_ms": 2000,
+          "exit_code": 0,
+          "authority_verified_s": 2.95956,
+          "recovery_ready_s": 3.008551,
+          "takeover_s": 3.0087,
+          "successor_s": 3.640515,
+          "takeover_application_slot": 19,
+          "private": {
+            "native_slot": 12,
+            "native_id": "8HKuRNoRrmM25HKfzPmfBv5fnNeN1RcDPGJMzFH8a46S",
+            "application_slot": 19,
+            "application_id": "9gZocR9TS6VpAqYuqW6P8XFKJtnju96NEWeESSn4pDq7",
+            "funding_slot": 19,
+            "signature": "4uZZhur8K5HFeh6DwpkxXZebit8si579uWQqbt6Tjh4fQ8nHwUEDjmSRa59d1ko2AoJ2TCbWsD52BvVZDRUTzq4q",
+            "file": "0-HT5zdmPL4x65sA7cFiDkj9VakeHAUfyfFMGy2obeGCxd",
+            "funding_recipient": "CjVMPKd2FNKC14tTNSYajXsw3eDCvZ5exoEFbCN51BTA"
+          },
+          "trailing_offer": null,
+          "offer_repair": null,
+          "voters": {
+            "0": {
+              "received": null,
+              "executed": -1.215733,
+              "offered": -1.316457,
+              "offer-repaired": null,
+              "ready": -1.214548,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.408359,
+              "authority_applied_s": 2.615526,
+              "stall_signed_s": 2.427527,
+              "stall_elapsed_s": 2.019177
+            },
+            "1": {
+              "received": -1.564668,
+              "executed": -1.55435,
+              "offered": -1.316456,
+              "offer-repaired": null,
+              "ready": -1.313011,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.413689,
+              "authority_applied_s": 2.553729,
+              "stall_signed_s": 2.432296,
+              "stall_elapsed_s": 2.01862
+            },
+            "2": {
+              "received": -1.597621,
+              "executed": -1.5927,
+              "offered": -1.270027,
+              "offer-repaired": -1.308065,
+              "ready": -1.304948,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.413764,
+              "authority_applied_s": 2.558608,
+              "stall_signed_s": 2.432336,
+              "stall_elapsed_s": 2.018582
+            },
+            "3": {
+              "received": -1.577541,
+              "executed": -1.570975,
+              "offered": -1.301448,
+              "offer-repaired": null,
+              "ready": -1.300192,
+              "checkpoint-proposed": -1.298044,
+              "checkpoint_applied_s": 0.413689,
+              "authority_applied_s": 2.548743,
+              "stall_signed_s": 2.432293,
+              "stall_elapsed_s": 2.018617
+            },
+            "4": {
+              "received": -1.550315,
+              "executed": -1.545757,
+              "offered": -1.316345,
+              "offer-repaired": null,
+              "ready": -1.312915,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.418618,
+              "authority_applied_s": 2.553775,
+              "stall_signed_s": 2.43719,
+              "stall_elapsed_s": 2.018578
+            }
+          },
+          "egress": {
+            "payload_by_path": {
+              "lan-paired": {
+                "bytes": 10083920,
+                "max_in_flight_or_queued": 1
+              },
+              "wan-original": {
+                "bytes": 7754240,
+                "max_in_flight_or_queued": 0
+              }
+            },
+            "paired_drops": 3
+          },
+          "disabled_pair": {
+            "original": [
+              7,
+              "7jM4Kjkb5tfWhArmZEJwxsTpTVVSnsmgDZykVQefByrV"
+            ],
+            "native_carrier": [
+              4,
+              "E4KXdkHSXhwrWGxvxNSMtcRq54bQhm37bUYvqeQ4itvy"
+            ],
+            "repair_to_admission_s": 1.106532077,
+            "admission_to_vote_s": 0.016392255,
+            "first_four_repair_slots": [
+              7,
+              6,
+              5,
+              4
+            ]
+          }
+        },
+        {
+          "name": "2000ms-2",
+          "stall_ms": 2000,
+          "exit_code": 0,
+          "authority_verified_s": 3.227892,
+          "recovery_ready_s": 3.258656,
+          "takeover_s": 3.258802,
+          "successor_s": 3.728235,
+          "takeover_application_slot": 11,
+          "private": {
+            "native_slot": 36,
+            "native_id": "GtaNZuupXhFzPodzfLZ2VaMnsfinLCqar5frm5Bs6Gys",
+            "application_slot": 11,
+            "application_id": "7F83XbyaYzUgXi9ztMiwce6SxkYAgB2sG3zoML8STzTw",
+            "funding_slot": 11,
+            "signature": "58omkkgnP8asmm9huePJwaXQpERTJhB8WS9yfBZ89awGurnh3XpLHPkjfbD9XJXjhj9AGzX8zWkkaQsHn4pCTG3H",
+            "file": "0-AouCs9XRFPramokoZrw5wMeiSRvGRLJYNL4EjyM4deRz",
+            "funding_recipient": "DSuqaoxN9BDPjvmTgLc2t4JVWCwgs6JS4gdUDxJZFCR"
+          },
+          "trailing_offer": null,
+          "offer_repair": null,
+          "voters": {
+            "0": {
+              "received": null,
+              "executed": -1.214637,
+              "offered": -1.340444,
+              "offer-repaired": null,
+              "ready": -1.211663,
+              "checkpoint-proposed": -1.087747,
+              "checkpoint_applied_s": 0.57958,
+              "authority_applied_s": 2.803914,
+              "stall_signed_s": 2.599222,
+              "stall_elapsed_s": 2.019649
+            },
+            "1": {
+              "received": -1.669904,
+              "executed": -1.658241,
+              "offered": -1.340182,
+              "offer-repaired": null,
+              "ready": -1.337199,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.625535,
+              "authority_applied_s": 2.732342,
+              "stall_signed_s": 2.644894,
+              "stall_elapsed_s": 2.019366
+            },
+            "2": {
+              "received": -1.645694,
+              "executed": -1.63963,
+              "offered": -1.30534,
+              "offer-repaired": -1.327842,
+              "ready": -1.325548,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.579697,
+              "authority_applied_s": 2.737221,
+              "stall_signed_s": 2.599222,
+              "stall_elapsed_s": 2.019536
+            },
+            "3": {
+              "received": -1.656995,
+              "executed": -1.650155,
+              "offered": -1.305346,
+              "offer-repaired": -1.331793,
+              "ready": -1.330482,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.579652,
+              "authority_applied_s": 2.732342,
+              "stall_signed_s": 2.599222,
+              "stall_elapsed_s": 2.019593
+            },
+            "4": {
+              "received": -1.683508,
+              "executed": -1.677945,
+              "offered": -1.341942,
+              "offer-repaired": null,
+              "ready": -1.338907,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.574686,
+              "authority_applied_s": 2.737318,
+              "stall_signed_s": 2.594413,
+              "stall_elapsed_s": 2.019738
+            }
+          },
+          "egress": {
+            "payload_by_path": {
+              "lan-paired": {
+                "bytes": 6709596,
+                "max_in_flight_or_queued": 1
+              },
+              "lan-original": {
+                "bytes": 116316,
+                "max_in_flight_or_queued": 0
+              },
+              "wan-original": {
+                "bytes": 4032128,
+                "max_in_flight_or_queued": 0
+              }
+            },
+            "paired_drops": 3
+          },
+          "disabled_pair": {
+            "original": [
+              7,
+              "E6ZVnjFURLA6J1vEpCouXNEiRWGkySbsR1nCNi8DfAt6"
+            ],
+            "native_carrier": [
+              31,
+              "8Ggnm9thRoT4682m5S5BHzvaiMkd8k67riD3ME3ud65t"
+            ],
+            "repair_to_admission_s": 0.077498538,
+            "admission_to_vote_s": 0.015570861,
+            "first_four_repair_slots": [
+              7,
+              6,
+              5,
+              4
+            ]
+          }
+        }
+      ],
+      "seed": 2077
+    },
+    "paired": {
+      "coordinated": true,
+      "binary_sha256": {
+        "checkpoint-host": "9b2c42a7cf50748490181a3775a1bc51aa26d3c78fde6fad1b736551aeeda95b",
+        "agave-validator": "afa3b432ab0df83c29b5431281a09245920b4ebd38ebe21d557280373ed3b4b3"
+      },
+      "trials": [
+        {
+          "name": "2000ms-1",
+          "stall_ms": 2000,
+          "exit_code": 0,
+          "authority_verified_s": 3.062359,
+          "recovery_ready_s": 3.095536,
+          "takeover_s": 3.095745,
+          "successor_s": 3.646683,
+          "takeover_application_slot": 11,
+          "private": {
+            "native_slot": 28,
+            "native_id": "4A7E6ES6HCBF5eVzVTt7Pvn7SBU8VnHQaDV9sCgo4DRf",
+            "application_slot": 11,
+            "application_id": "CTx8G2WcQKQmcEN8AvnRTzssrte5JtGx6qjpmovxEU11",
+            "funding_slot": 10,
+            "signature": "HA2Egnvv8DeBApX3zoRtZ5CZtLj92Qb8K6o3spNJumESKLLm3s7WLTZZB3tpW5YbthjUiz9jaHtPz8vgiTctdX6",
+            "file": "0-En1rz83qb6j1hxSv1ZdR7uKHceTtkxztUW48np9fGV5Z",
+            "funding_recipient": "N9VhHDVjN2HNPAnnAcn7SQ7bDLHEaZarDANA32dV7CB"
+          },
+          "trailing_offer": null,
+          "offer_repair": null,
+          "voters": {
+            "0": {
+              "received": -1.224331,
+              "executed": -1.219005,
+              "offered": -1.006483,
+              "offer-repaired": null,
+              "ready": -1.004819,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.453857,
+              "authority_applied_s": 2.658367,
+              "stall_signed_s": 2.469476,
+              "stall_elapsed_s": 2.015629
+            },
+            "1": {
+              "received": -1.198276,
+              "executed": -1.193385,
+              "offered": -1.006711,
+              "offer-repaired": null,
+              "ready": -1.005425,
+              "checkpoint-proposed": -0.981078,
+              "checkpoint_applied_s": 0.509393,
+              "authority_applied_s": 2.72827,
+              "stall_signed_s": 2.528595,
+              "stall_elapsed_s": 2.019215
+            },
+            "2": {
+              "received": -1.243922,
+              "executed": -1.236894,
+              "offered": -0.99815,
+              "offer-repaired": null,
+              "ready": -0.99428,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.453855,
+              "authority_applied_s": 2.658366,
+              "stall_signed_s": 2.474516,
+              "stall_elapsed_s": 2.020669
+            },
+            "3": {
+              "received": -1.234007,
+              "executed": -1.225864,
+              "offered": -0.95094,
+              "offer-repaired": -0.991569,
+              "ready": -0.990431,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.449071,
+              "authority_applied_s": 2.653491,
+              "stall_signed_s": 2.464667,
+              "stall_elapsed_s": 2.015606
+            },
+            "4": {
+              "received": -1.209705,
+              "executed": -1.200147,
+              "offered": -1.008352,
+              "offer-repaired": null,
+              "ready": -1.006762,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.453859,
+              "authority_applied_s": 2.658369,
+              "stall_signed_s": 2.469525,
+              "stall_elapsed_s": 2.015686
+            }
+          },
+          "egress": {
+            "payload_by_path": {
+              "lan-paired": {
+                "bytes": 7368880,
+                "max_in_flight_or_queued": 1
+              },
+              "wan-original": {
+                "bytes": 3024096,
+                "max_in_flight_or_queued": 0
+              }
+            },
+            "paired_drops": 3
+          }
+        },
+        {
+          "name": "2000ms-2",
+          "stall_ms": 2000,
+          "exit_code": 0,
+          "authority_verified_s": 3.188484,
+          "recovery_ready_s": 3.24794,
+          "takeover_s": 3.248153,
+          "successor_s": 3.847987,
+          "takeover_application_slot": 23,
+          "private": {
+            "native_slot": 14,
+            "native_id": "Anw5Le4Fax2LD5RJgJ7zUoDm1sdcE34GnadoYffy81kS",
+            "application_slot": 23,
+            "application_id": "AHAVezLj9eMqGYTWjCmevGbJM2PZgp3hLkeXbpYYvBnE",
+            "funding_slot": 23,
+            "signature": "45TBmgmKx16aBHPFQ88vqkRkzDjRjPFqbqMStRn7E3MB6gedNfBKU5vxWNKQk85GQdcEfVM4B2Z31CSLaBZVLqjJ",
+            "file": "0-49q7mNmwn4ktituauYLTFFkGKg2qexcoY963ozAYfTYG",
+            "funding_recipient": "HiYj833cWttBr8btvaFiNb7K5jhdM87vnXThB8xkYboM"
+          },
+          "trailing_offer": null,
+          "offer_repair": null,
+          "voters": {
+            "0": {
+              "received": -1.56816,
+              "executed": -1.562933,
+              "offered": -1.226595,
+              "offer-repaired": -1.243568,
+              "ready": -1.242228,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.425236,
+              "authority_applied_s": 2.86068,
+              "stall_signed_s": 2.442024,
+              "stall_elapsed_s": 2.016798
+            },
+            "1": {
+              "received": -1.558229,
+              "executed": -1.548382,
+              "offered": -1.251785,
+              "offer-repaired": null,
+              "ready": -1.248634,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.436387,
+              "authority_applied_s": 2.843322,
+              "stall_signed_s": 2.451905,
+              "stall_elapsed_s": 2.015527
+            },
+            "2": {
+              "received": -1.603835,
+              "executed": -1.597987,
+              "offered": -1.252462,
+              "offer-repaired": null,
+              "ready": -1.251287,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.436319,
+              "authority_applied_s": 2.848267,
+              "stall_signed_s": 2.451899,
+              "stall_elapsed_s": 2.01559
+            },
+            "3": {
+              "received": -1.546528,
+              "executed": -1.540952,
+              "offered": -1.245254,
+              "offer-repaired": null,
+              "ready": -1.242049,
+              "checkpoint-proposed": -1.010696,
+              "checkpoint_applied_s": 0.436395,
+              "authority_applied_s": 2.848268,
+              "stall_signed_s": 2.456819,
+              "stall_elapsed_s": 2.020433
+            },
+            "4": {
+              "received": -1.578544,
+              "executed": -1.572329,
+              "offered": -1.243629,
+              "offer-repaired": null,
+              "ready": -1.241487,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.430636,
+              "authority_applied_s": 2.848267,
+              "stall_signed_s": 2.446986,
+              "stall_elapsed_s": 2.01636
+            }
+          },
+          "egress": {
+            "payload_by_path": {
+              "lan-paired": {
+                "bytes": 14932020,
+                "max_in_flight_or_queued": 1
+              },
+              "wan-original": {
+                "bytes": 7211472,
+                "max_in_flight_or_queued": 0
+              }
+            },
+            "paired_drops": 3
+          }
+        }
+      ],
+      "seed": 2077
+    },
+    "turbine": {
+      "coordinated": true,
+      "binary_sha256": {
+        "checkpoint-host": "9b2c42a7cf50748490181a3775a1bc51aa26d3c78fde6fad1b736551aeeda95b",
+        "agave-validator": "afa3b432ab0df83c29b5431281a09245920b4ebd38ebe21d557280373ed3b4b3"
+      },
+      "trials": [
+        {
+          "name": "2000ms-1",
+          "stall_ms": 2000,
+          "exit_code": 0,
+          "authority_verified_s": 2.910689,
+          "recovery_ready_s": 2.985404,
+          "takeover_s": 2.985568,
+          "successor_s": 3.4506,
+          "takeover_application_slot": 23,
+          "private": {
+            "native_slot": 14,
+            "native_id": "D67A1G3qZ6YM5FvRi3RjtVecn5UGHFyvP1Uu7pGQdERi",
+            "application_slot": 23,
+            "application_id": "HPe6csQUjk22sehx3vSP7at8aP5R1hpKFAkucWZcHmLc",
+            "funding_slot": 23,
+            "signature": "6xdgGEyj2S5cT4NMPBB8uLM9fk7tCudxrpgQJFMyQAa3mtpwYphx4jsfbGEEWiTuMCmzw4uBVLJU7ivw4ivfumd",
+            "file": "0-J2c1aBPndbpG5hriUdim9eT4SaDdyF5cucsqT9hpw1hq",
+            "funding_recipient": "6VuqyGz4NSRbkqsnjoYi1xLA8tqNhjxMvkpAFLuXAHro"
+          },
+          "trailing_offer": null,
+          "offer_repair": null,
+          "voters": {
+            "0": {
+              "received": -1.51879,
+              "executed": -1.511909,
+              "offered": -1.201275,
+              "offer-repaired": null,
+              "ready": -1.199578,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.373958,
+              "authority_applied_s": 2.59452,
+              "stall_signed_s": 2.3907,
+              "stall_elapsed_s": 2.01675
+            },
+            "1": {
+              "received": -1.513726,
+              "executed": -1.509706,
+              "offered": -1.199508,
+              "offer-repaired": null,
+              "ready": -1.197505,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.369044,
+              "authority_applied_s": 2.520535,
+              "stall_signed_s": 2.385862,
+              "stall_elapsed_s": 2.01683
+            },
+            "2": {
+              "received": -1.513722,
+              "executed": -1.509457,
+              "offered": -1.182116,
+              "offer-repaired": -1.185409,
+              "ready": -1.184165,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.373957,
+              "authority_applied_s": 2.515762,
+              "stall_signed_s": 2.390817,
+              "stall_elapsed_s": 2.016867
+            },
+            "3": {
+              "received": -1.513725,
+              "executed": -1.505983,
+              "offered": -1.182506,
+              "offer-repaired": null,
+              "ready": -1.181429,
+              "checkpoint-proposed": -1.035238,
+              "checkpoint_applied_s": 0.373955,
+              "authority_applied_s": 2.520537,
+              "stall_signed_s": 2.390699,
+              "stall_elapsed_s": 2.016752
+            },
+            "4": {
+              "received": -1.513722,
+              "executed": -1.507572,
+              "offered": -1.201239,
+              "offer-repaired": null,
+              "ready": -1.200138,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.373963,
+              "authority_applied_s": 2.520538,
+              "stall_signed_s": 2.390745,
+              "stall_elapsed_s": 2.016792
+            }
+          },
+          "egress": {
+            "payload_by_path": {
+              "lan-turbine": {
+                "bytes": 6767904,
+                "max_in_flight_or_queued": 2
+              },
+              "wan-turbine-relay": {
+                "bytes": 25234380,
+                "max_in_flight_or_queued": 0
+              },
+              "wan-original": {
+                "bytes": 7211472,
+                "max_in_flight_or_queued": 0
+              }
+            },
+            "paired_drops": 0
+          }
+        },
+        {
+          "name": "2000ms-2",
+          "stall_ms": 2000,
+          "exit_code": 0,
+          "authority_verified_s": 2.994192,
+          "recovery_ready_s": 3.078336,
+          "takeover_s": 3.078479,
+          "successor_s": 3.647667,
+          "takeover_application_slot": 23,
+          "private": {
+            "native_slot": 14,
+            "native_id": "xhAGo7GNFRY8ziKzCsmWhsRvhYJFNM9n1jx5xWjsexN",
+            "application_slot": 23,
+            "application_id": "64fvzWkq3twKxhABsZDDTUd65xA1PQb4RizrPaXoGn9n",
+            "funding_slot": 23,
+            "signature": "23Kh9sv6XrF2xFfFibC2Ye68BgavdBTG6HTYrHvdMbe46NWmkDr4qXad1q3sWrrvEgyrP8TSsXYXHm126Fagymgu",
+            "file": "0-BUfdD8YVMx3pjB3oVMN8o8DA9yc4fDguLX6P451F9WiN",
+            "funding_recipient": "BmvQ38fDtzAxwHM3BbS4UMtc2RgjzyRN7GLtDLyYFWp4"
+          },
+          "trailing_offer": null,
+          "offer_repair": null,
+          "voters": {
+            "0": {
+              "received": -1.583717,
+              "executed": -1.579844,
+              "offered": -1.204912,
+              "offer-repaired": null,
+              "ready": -1.20329,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.401499,
+              "authority_applied_s": 2.689975,
+              "stall_signed_s": 2.417928,
+              "stall_elapsed_s": 2.01644
+            },
+            "1": {
+              "received": -1.588505,
+              "executed": -1.584586,
+              "offered": -1.206336,
+              "offer-repaired": null,
+              "ready": -1.205029,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.467355,
+              "authority_applied_s": 2.624366,
+              "stall_signed_s": 2.485145,
+              "stall_elapsed_s": 2.017804
+            },
+            "2": {
+              "received": -1.583722,
+              "executed": -1.578451,
+              "offered": -1.210327,
+              "offer-repaired": null,
+              "ready": -1.208811,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.406479,
+              "authority_applied_s": 2.619411,
+              "stall_signed_s": 2.422724,
+              "stall_elapsed_s": 2.016256
+            },
+            "3": {
+              "received": -1.583719,
+              "executed": -1.578634,
+              "offered": -1.193277,
+              "offer-repaired": null,
+              "ready": -1.191514,
+              "checkpoint-proposed": -0.935635,
+              "checkpoint_applied_s": 0.406483,
+              "authority_applied_s": 2.624334,
+              "stall_signed_s": 2.422721,
+              "stall_elapsed_s": 2.016252
+            },
+            "4": {
+              "received": -1.583716,
+              "executed": -1.579251,
+              "offered": -1.201358,
+              "offer-repaired": null,
+              "ready": -1.200251,
+              "checkpoint-proposed": null,
+              "checkpoint_applied_s": 0.406472,
+              "authority_applied_s": 2.624331,
+              "stall_signed_s": 2.422727,
+              "stall_elapsed_s": 2.016266
+            }
+          },
+          "egress": {
+            "payload_by_path": {
+              "lan-turbine": {
+                "bytes": 6767904,
+                "max_in_flight_or_queued": 3
+              },
+              "wan-turbine-relay": {
+                "bytes": 25214732,
+                "max_in_flight_or_queued": 0
+              },
+              "wan-original": {
+                "bytes": 7211472,
+                "max_in_flight_or_queued": 0
+              }
+            },
+            "paired_drops": 0
+          }
+        }
+      ],
+      "seed": 2077
+    },
+    "fixed_cadence": [
+      {
+        "max_blocks": 1,
+        "age_ms": 0,
+        "counts": [
+          1
+        ],
+        "takeover_verified_s": 15.927186,
+        "authority_verified_s": 15.846421,
+        "recovery_ready_s": 15.927049,
+        "first_successor_submit_started_s": 15.927361,
+        "first_successor_verified_s": 16.408917
+      },
+      {
+        "max_blocks": 8,
+        "age_ms": 0,
+        "counts": [
+          8
+        ],
+        "takeover_verified_s": 11.968711,
+        "authority_verified_s": 11.913857,
+        "recovery_ready_s": 11.968582,
+        "first_successor_submit_started_s": 11.96887,
+        "first_successor_verified_s": 12.482703
+      }
+    ],
+    "adaptive_full_batch": {
+      "max_blocks": 2,
+      "age_ms": 4000,
+      "counts": [
+        1,
+        2
+      ],
+      "takeover_verified_s": 16.813638,
+      "authority_verified_s": 16.637067,
+      "recovery_ready_s": 16.813463,
+      "first_successor_submit_started_s": 16.813802,
+      "first_successor_verified_s": 17.738436
+    },
+    "adaptive_short_batch": {
+      "max_blocks": 8,
+      "age_ms": 450,
+      "counts": [
+        2,
+        5,
+        8
+      ],
+      "takeover_verified_s": 13.106861,
+      "authority_verified_s": 13.047518,
+      "recovery_ready_s": 13.106694,
+      "first_successor_submit_started_s": 13.10706,
+      "first_successor_verified_s": 13.570638
+    },
+    "idle": {
+      "hard_progress": {
+        "0": {
+          "advances": 6,
+          "max_gap_s": 1.147695058
+        },
+        "1": {
+          "advances": 6,
+          "max_gap_s": 1.146350732
+        },
+        "2": {
+          "advances": 6,
+          "max_gap_s": 1.215870797
+        },
+        "3": {
+          "advances": 6,
+          "max_gap_s": 1.087469129
+        }
+      },
+      "early_source_executions": {
+        "0": 0,
+        "1": 1,
+        "2": 1,
+        "3": 0
+      },
+      "max_published_checkpoints_ahead_at_wan_checkpoint_application": {
+        "0": 2,
+        "1": 2,
+        "2": 2,
+        "3": 2
+      },
+      "finality_event_publications": 24
+    },
+    "sustained": {
+      "hard_progress": {
+        "0": {
+          "advances": 133,
+          "max_gap_s": 3.356121175
+        },
+        "1": {
+          "advances": 133,
+          "max_gap_s": 3.680364039
+        },
+        "2": {
+          "advances": 133,
+          "max_gap_s": 3.688276987
+        },
+        "3": {
+          "advances": 133,
+          "max_gap_s": 4.148532453
+        }
+      },
+      "early_source_executions": {
+        "0": 1,
+        "1": 1,
+        "2": 2,
+        "3": 1
+      },
+      "max_published_checkpoints_ahead_at_wan_checkpoint_application": {
+        "0": 4,
+        "1": 4,
+        "2": 4,
+        "3": 4
+      },
+      "finality_event_publications": 523,
+      "egress": {
+        "payload_by_path": {
+          "lan-paired": {
+            "bytes": 1211328056,
+            "max_in_flight_or_queued": 4
+          },
+          "lan-original": {
+            "bytes": 376391584,
+            "max_in_flight_or_queued": 0
+          },
+          "wan-original": {
+            "bytes": 370855628,
+            "max_in_flight_or_queued": 0
+          }
+        },
+        "paired_drops": 23
+      },
+      "load": {
+        "offered_in_window": 556972,
+        "offered_tps": 6188.577777777778,
+        "verified_by_both_readers": 695776,
+        "windows": [
+          {
+            "start_s": 0.0,
+            "duration_s": 10.0,
+            "offered": 65856,
+            "hard_executed": 65886,
+            "hard_from_warmup": 19989,
+            "primary_cohort_executed": 59573,
+            "hard_cohort_verified": 45897,
+            "hard_cohort_tps": 4589.7,
+            "hard_delivery_tps": 6588.6,
+            "cohort_sends_awaiting_receipt": 19959,
+            "primary_blocks_awaiting_hard": 5
+          },
+          {
+            "start_s": 10.0,
+            "duration_s": 10.0,
+            "offered": 63300,
+            "hard_executed": 65375,
+            "hard_from_warmup": 0,
+            "primary_cohort_executed": 64240,
+            "hard_cohort_verified": 65375,
+            "hard_cohort_tps": 6537.5,
+            "hard_delivery_tps": 6537.5,
+            "cohort_sends_awaiting_receipt": 17884,
+            "primary_blocks_awaiting_hard": 7
+          },
+          {
+            "start_s": 20.0,
+            "duration_s": 10.0,
+            "offered": 61556,
+            "hard_executed": 66284,
+            "hard_from_warmup": 0,
+            "primary_cohort_executed": 62199,
+            "hard_cohort_verified": 66284,
+            "hard_cohort_tps": 6628.4,
+            "hard_delivery_tps": 6628.4,
+            "cohort_sends_awaiting_receipt": 13156,
+            "primary_blocks_awaiting_hard": 6
+          },
+          {
+            "start_s": 30.0,
+            "duration_s": 10.0,
+            "offered": 64976,
+            "hard_executed": 67911,
+            "hard_from_warmup": 0,
+            "primary_cohort_executed": 65058,
+            "hard_cohort_verified": 67911,
+            "hard_cohort_tps": 6791.1,
+            "hard_delivery_tps": 6791.1,
+            "cohort_sends_awaiting_receipt": 10221,
+            "primary_blocks_awaiting_hard": 3
+          },
+          {
+            "start_s": 40.0,
+            "duration_s": 10.0,
+            "offered": 63632,
+            "hard_executed": 60229,
+            "hard_from_warmup": 0,
+            "primary_cohort_executed": 64074,
+            "hard_cohort_verified": 60229,
+            "hard_cohort_tps": 6022.9,
+            "hard_delivery_tps": 6022.9,
+            "cohort_sends_awaiting_receipt": 13624,
+            "primary_blocks_awaiting_hard": 5
+          },
+          {
+            "start_s": 50.0,
+            "duration_s": 10.0,
+            "offered": 62692,
+            "hard_executed": 66300,
+            "hard_from_warmup": 0,
+            "primary_cohort_executed": 60782,
+            "hard_cohort_verified": 66300,
+            "hard_cohort_tps": 6630.0,
+            "hard_delivery_tps": 6630.0,
+            "cohort_sends_awaiting_receipt": 10016,
+            "primary_blocks_awaiting_hard": 2
+          },
+          {
+            "start_s": 60.0,
+            "duration_s": 10.0,
+            "offered": 63028,
+            "hard_executed": 60778,
+            "hard_from_warmup": 0,
+            "primary_cohort_executed": 63695,
+            "hard_cohort_verified": 60778,
+            "hard_cohort_tps": 6077.8,
+            "hard_delivery_tps": 6077.8,
+            "cohort_sends_awaiting_receipt": 12266,
+            "primary_blocks_awaiting_hard": 5
+          },
+          {
+            "start_s": 70.0,
+            "duration_s": 10.0,
+            "offered": 58600,
+            "hard_executed": 51243,
+            "hard_from_warmup": 0,
+            "primary_cohort_executed": 56102,
+            "hard_cohort_verified": 51243,
+            "hard_cohort_tps": 5124.3,
+            "hard_delivery_tps": 5124.3,
+            "cohort_sends_awaiting_receipt": 19623,
+            "primary_blocks_awaiting_hard": 4
+          },
+          {
+            "start_s": 80.0,
+            "duration_s": 10.0,
+            "offered": 53332,
+            "hard_executed": 29791,
+            "hard_from_warmup": 0,
+            "primary_cohort_executed": 56201,
+            "hard_cohort_verified": 29791,
+            "hard_cohort_tps": 2979.1,
+            "hard_delivery_tps": 2979.1,
+            "cohort_sends_awaiting_receipt": 43164,
+            "primary_blocks_awaiting_hard": 19
+          }
+        ]
+      }
+    },
+    "legacy_gap": {
+      "source": [
+        [
+          4,
+          "7HtNVSJjiWEE6yXgrdKTLkDsRpDkQVj1yGVBD15f6av7"
+        ],
+        [
+          5,
+          "2UwRpayMytvabzSmmoWQsBizeKF4M5MYkoELzZYZsFZU"
+        ],
+        [
+          6,
+          "3Axq9HYyshuS66D1vxSbwqkUsevZEE4ByduAepFYYRWw"
+        ],
+        [
+          7,
+          "Ee7Y7PbXbBNdiWfL1tijdVW6aLmAopcpoyBLXo64Mryo"
+        ]
+      ],
+      "record_bytes": 284,
+      "seal_bytes": 235,
+      "voter": 1,
+      "early": [
+        {
+          "time": 1796574687848787654,
+          "event": "received",
+          "block": [
+            4,
+            "7HtNVSJjiWEE6yXgrdKTLkDsRpDkQVj1yGVBD15f6av7"
+          ],
+          "related": null
+        },
+        {
+          "time": 1796574688140257361,
+          "event": "received",
+          "block": [
+            5,
+            "2UwRpayMytvabzSmmoWQsBizeKF4M5MYkoELzZYZsFZU"
+          ],
+          "related": null
+        },
+        {
+          "time": 1796574688447509852,
+          "event": "received",
+          "block": [
+            6,
+            "3Axq9HYyshuS66D1vxSbwqkUsevZEE4ByduAepFYYRWw"
+          ],
+          "related": null
+        }
+      ],
+      "executed_before_checkpoint": [
+        {
+          "time": 1796574687851164474,
+          "event": "executed",
+          "block": [
+            4,
+            "7HtNVSJjiWEE6yXgrdKTLkDsRpDkQVj1yGVBD15f6av7"
+          ],
+          "related": null
+        },
+        {
+          "time": 1796574688142940414,
+          "event": "executed",
+          "block": [
+            5,
+            "2UwRpayMytvabzSmmoWQsBizeKF4M5MYkoELzZYZsFZU"
+          ],
+          "related": null
+        },
+        {
+          "time": 1796574688450287306,
+          "event": "executed",
+          "block": [
+            6,
+            "3Axq9HYyshuS66D1vxSbwqkUsevZEE4ByduAepFYYRWw"
+          ],
+          "related": null
+        }
+      ],
+      "first_possible_certifying_vote": 1796574688728919884,
+      "withheld": {
+        "time": 1796574688130259990,
+        "event": "withheld",
+        "block": [
+          5,
+          "2UwRpayMytvabzSmmoWQsBizeKF4M5MYkoELzZYZsFZU"
+        ],
+        "related": null
+      },
+      "blocked": {
+        "time": 1796574689057524012,
+        "event": "blocked",
+        "block": [
+          8,
+          "BePqw1C37KEU9Kw9txHanYiaRDHDK4M6CoSj7MPUUHAQ"
+        ],
+        "related": [
+          5,
+          "2UwRpayMytvabzSmmoWQsBizeKF4M5MYkoELzZYZsFZU"
+        ]
+      },
+      "repaired": {
+        "time": 1796574689124274057,
+        "event": "repaired",
+        "block": [
+          5,
+          "2UwRpayMytvabzSmmoWQsBizeKF4M5MYkoELzZYZsFZU"
+        ],
+        "related": null
+      },
+      "admitted": {
+        "time": 1796574689139499826,
+        "event": "admitted",
+        "block": [
+          8,
+          "BePqw1C37KEU9Kw9txHanYiaRDHDK4M6CoSj7MPUUHAQ"
+        ],
+        "related": [
+          7,
+          "Ee7Y7PbXbBNdiWfL1tijdVW6aLmAopcpoyBLXo64Mryo"
+        ]
+      },
+      "signed": {
+        "time": 1796574689150762458,
+        "event": "vote",
+        "block": [
+          8,
+          "BePqw1C37KEU9Kw9txHanYiaRDHDK4M6CoSj7MPUUHAQ"
+        ],
+        "related": null
+      },
+      "signed_ancestry": [
+        [
+          8,
+          "BePqw1C37KEU9Kw9txHanYiaRDHDK4M6CoSj7MPUUHAQ"
+        ]
+      ]
+    }
+  }
+}

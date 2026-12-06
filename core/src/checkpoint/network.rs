@@ -1,5 +1,5 @@
 //! Direct demo transport for certified Agave source blocks.
-use super::{Batch, PrimaryBlock};
+use super::{Batch, Cadence, PrimaryBlock, Replica, stream};
 use agave_votor_messages::consensus_message::Block;
 use anyhow::{Context, Result, ensure};
 use solana_entry::block_component::{
@@ -15,6 +15,7 @@ use std::{
     io::{Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
+    sync::{Arc, Condvar, Mutex},
     thread,
     time::Duration,
 };
@@ -74,14 +75,97 @@ pub(super) fn write_frame(stream: &mut TcpStream, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 pub fn read_frame(stream: &mut TcpStream) -> Result<Vec<u8>> {
+    read_frame_limit(stream, MAX_FRAME)
+}
+
+fn read_frame_limit(stream: &mut TcpStream, limit: usize) -> Result<Vec<u8>> {
     let mut size = [0; 4];
     stream.read_exact(&mut size)?;
     let size = u32::from_be_bytes(size) as usize;
-    ensure!(size <= MAX_FRAME, "oversized checkpoint");
+    ensure!(size <= limit, "oversized checkpoint");
     let mut raw = Vec::new();
     stream.take(size as u64).read_to_end(&mut raw)?;
     ensure!(raw.len() == size, "incomplete frame");
     Ok(raw)
+}
+
+// A relayed seal carries only the bounded native certificate and the range.
+const MAX_SEAL: usize = 64 * 1024;
+
+fn receive_offer(replica: &Replica, parent: Block, raw: Vec<u8>, event: &str) -> Result<Block> {
+    ensure!(raw.len() <= MAX_SEAL, "oversized compact checkpoint");
+    let seal = stream::Seal::decode(&raw)?.context("expected compact source seal")?;
+    ensure!(
+        replica.cadence.is_none() || seal.count == 1,
+        "adaptive cadence requires one-block offers"
+    );
+    seal.tip(parent, &replica.replay.lock().unwrap())?;
+    if replica.offer(parent, seal.last, Arc::new(raw)) || event == "offered" {
+        stream::trace_pair(event, seal.last, parent);
+    }
+    Ok(seal.last)
+}
+
+fn repair_offers(replica: &Arc<Replica>, listen: SocketAddr, peers: Vec<SocketAddr>) -> Result<()> {
+    ensure!(
+        replica.custody.is_some(),
+        "checkpoint offer repair requires streamed originals"
+    );
+    let service = Arc::downgrade(replica);
+    serve(listen, move |socket| {
+        let mut request = [0; 40];
+        socket.read_exact(&mut request)?;
+        let parent = wincode::deserialize_exact(&request)?;
+        let replica = service
+            .upgrade()
+            .context("checkpoint replica has stopped")?;
+        let ready = replica.ready_offer(parent);
+        write_frame(
+            socket,
+            ready.as_ref().map_or(&[], |offer| offer.bytes.as_slice()),
+        )
+    })?;
+    for peer in peers {
+        let replica = Arc::downgrade(replica);
+        #[cfg(feature = "handover-test")]
+        let start = std::env::var_os("AGAVE_TEST_OFFER_REPAIR_START").map(PathBuf::from);
+        thread::Builder::new()
+            .name("offer-repair".into())
+            .spawn(move || {
+                loop {
+                    thread::sleep(Duration::from_millis(30));
+                    let Some(replica) = replica.upgrade() else {
+                        break;
+                    };
+                    #[cfg(feature = "handover-test")]
+                    if start.as_ref().is_some_and(|gate| !gate.exists()) {
+                        continue;
+                    }
+                    for parent in replica.offer_parents() {
+                        if replica.ready_offer(parent).is_some() {
+                            continue;
+                        }
+                        let retrieve = || -> Result<()> {
+                            let mut socket =
+                                TcpStream::connect_timeout(&peer, Duration::from_millis(500))?;
+                            socket.set_read_timeout(Some(Duration::from_millis(500)))?;
+                            socket.set_write_timeout(Some(Duration::from_millis(500)))?;
+                            socket.write_all(&wincode::serialize(&parent)?)?;
+                            let raw = read_frame_limit(&mut socket, MAX_SEAL)?;
+                            if !raw.is_empty() {
+                                receive_offer(&replica, parent, raw, "offer-repaired")?;
+                            }
+                            Ok(())
+                        };
+                        if let Err(error) = retrieve() {
+                            log::trace!("checkpoint offer from {peer}: {error:#}");
+                            break;
+                        }
+                    }
+                }
+            })?;
+    }
+    Ok(())
 }
 fn path(dir: &Path, head: Block) -> PathBuf {
     dir.join(format!("{}-{}", head.slot, head.block_id))
@@ -256,13 +340,133 @@ pub(super) fn blocks(
     blocks.reverse();
     Ok(blocks)
 }
-pub fn publish(ledger: &Path, dir: &Path, mut head: Block, k: usize, compact:bool) -> Result<()> {
+fn publish_range(
+    store: &Blockstore,
+    dir: &Path,
+    head: &mut Block,
+    k: usize,
+    compact: bool,
+    cert: &BlockFinalizationCert,
+    chain: &[Block],
+) -> Result<()> {
+    for (index, batch) in chain.chunks_exact(k).enumerate() {
+        let next = batch[k - 1];
+        let bytes = if compact {
+            stream::Seal {
+                parent: *head,
+                last: next,
+                count: k.try_into()?,
+                certificate: cert.clone(),
+            }
+            .encode()?
+        } else {
+            wincode::serialize(&Batch {
+                blocks: chain[index * k..]
+                    .iter()
+                    .map(|id| PrimaryBlock::read(store, id.slot))
+                    .collect::<Result<_>>()?,
+                count: k.try_into()?,
+                certificate: cert.clone(),
+            })?
+        };
+        let file = path(dir, *head);
+        let tmp = file.with_extension("tmp");
+        fs::write(&tmp, bytes)?;
+        fs::rename(tmp, file)?;
+        if compact {
+            stream::trace("sealed", next);
+        }
+        *head = next;
+    }
+    Ok(())
+}
+
+pub fn publish(ledger: &Path, dir: &Path, head: Block, k: usize, compact: bool) -> Result<()> {
+    publish_inner(ledger, dir, head, k, compact, None, None)
+}
+
+type OfferWake = (Mutex<u64>, Condvar);
+
+pub fn publish_checkpoints(
+    ledger: &Path,
+    dir: &Path,
+    head: Block,
+    k: usize,
+    events: Option<&Path>,
+    peers: Vec<SocketAddr>,
+) -> Result<()> {
+    let wake = Arc::new(OfferWake::default());
+    for peer in peers {
+        push_inner(peer, dir.to_owned(), head, Some(wake.clone()));
+    }
+    publish_inner(ledger, dir, head, k, true, events, Some(&wake))
+}
+
+#[cfg(unix)]
+fn finality_socket(path: &Path) -> std::io::Result<std::os::unix::net::UnixDatagram> {
+    use std::{
+        io::ErrorKind,
+        os::unix::{fs::FileTypeExt, net::UnixDatagram},
+    };
+
+    // This path belongs to the source sidecar in the validator's private working directory.
+    let socket = match UnixDatagram::bind(path) {
+        Err(error)
+            if error.kind() == ErrorKind::AddrInUse
+                && fs::symlink_metadata(path)?.file_type().is_socket()
+                && UnixDatagram::unbound()?
+                    .connect(path)
+                    .is_err_and(|err| err.kind() == ErrorKind::ConnectionRefused) =>
+        {
+            fs::remove_file(path)?;
+            UnixDatagram::bind(path)?
+        }
+        result => result?,
+    };
+    socket.set_read_timeout(Some(Duration::from_millis(25)))?;
+    Ok(socket)
+}
+
+fn publish_inner(
+    ledger: &Path,
+    dir: &Path,
+    mut head: Block,
+    k: usize,
+    compact: bool,
+    events: Option<&Path>,
+    wake: Option<&OfferWake>,
+) -> Result<()> {
     ensure!(k > 0);
     fs::create_dir_all(dir)?;
     let mut store = live_ledger(ledger, dir.join("reader"))?;
     let mut scanned = head.slot;
+    #[cfg(unix)]
+    let events = events.map(finality_socket).transpose()?;
+    #[cfg(not(unix))]
+    ensure!(
+        events.is_none(),
+        "checkpoint event publication requires Unix"
+    );
+    #[cfg(unix)]
+    let mut pending: Option<BlockFinalizationCert> = None;
+    #[cfg(unix)]
+    let mut packet = vec![0; MAX_SEAL];
     loop {
+        let previous = head;
         store.catch_up_with_primary()?;
+        #[cfg(unix)]
+        if let Some(cert) = &pending {
+            if cert.slot <= head.slot {
+                pending = None;
+            } else if let Ok(chain) = blocks(&store, head, cert) {
+                let previous = head;
+                publish_range(&store, dir, &mut head, k, compact, cert, &chain)?;
+                if head != previous {
+                    stream::trace("sealed-event", head);
+                }
+                pending = None;
+            }
+        }
         for slot in scanned + 1..=store.max_root() {
             if !store.is_root(slot) {
                 continue;
@@ -276,35 +480,58 @@ pub fn publish(ledger: &Path, dir: &Path, mut head: Block, k: usize, compact:boo
                     && let Some(cert) = &footer.block_final_cert
                     && cert.slot > head.slot
                 {
-                    let mut chain = blocks(&store, head, cert)?;
-                    while chain.len() >= k {
-                        let next = chain[k - 1];
-                        let bytes=if compact {
-                            super::stream::trace("sealed",next);
-                            super::stream::Seal{parent:head,last:next,count:k.try_into()?,certificate:cert.clone()}.encode()?
-                        } else {
-                            wincode::serialize(&Batch{
-                                blocks:chain.iter().map(|id|PrimaryBlock::read(&store,id.slot)).collect::<Result<_>>()?,
-                                count:k.try_into()?,certificate:cert.clone()
-                            })?
-                        };
-                        let file=path(dir,head);
-                        let tmp=file.with_extension("tmp");
-                        fs::write(&tmp,bytes)?;
-                        fs::rename(tmp, file)?;
-                        chain.drain(..k);
-                        head = next;
-                    }
+                    let chain = blocks(&store, head, cert)?;
+                    publish_range(&store, dir, &mut head, k, compact, cert, &chain)?;
                 }
             }
         }
         scanned = store.max_root();
+        if head != previous
+            && let Some((generation, updated)) = wake
+        {
+            *generation.lock().unwrap() += 1;
+            updated.notify_all();
+        }
+        #[cfg(unix)]
+        if let Some(socket) = &events {
+            match socket.recv(&mut packet) {
+                Ok(size) => {
+                    if let Ok(cert) =
+                        wincode::deserialize_exact::<BlockFinalizationCert>(&packet[..size])
+                        && pending
+                            .as_ref()
+                            .is_none_or(|previous| cert.slot > previous.slot)
+                    {
+                        stream::trace(
+                            "source-finality",
+                            Block {
+                                slot: cert.slot,
+                                block_id: cert.block_id,
+                            },
+                        );
+                        pending = Some(cert);
+                    }
+                }
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) => {}
+                Err(err) => return Err(err.into()),
+            }
+            continue;
+        }
         thread::sleep(Duration::from_millis(100));
     }
 }
-pub fn push(peer: SocketAddr, dir: PathBuf, mut head: Block) {
+pub fn push(peer: SocketAddr, dir: PathBuf, head: Block) {
+    push_inner(peer, dir, head, None);
+}
+
+fn push_inner(peer: SocketAddr, dir: PathBuf, mut head: Block, wake: Option<Arc<OfferWake>>) {
     thread::spawn(move || {
         loop {
+            let before = wake.as_deref().map(|(value, _)| *value.lock().unwrap());
             let once = || -> Result<Block> {
                 let raw = fs::read(path(&dir, head))?;
                 let (last,slot) = if let Some(seal) = super::stream::Seal::decode(&raw)? {
@@ -327,6 +554,21 @@ pub fn push(peer: SocketAddr, dir: PathBuf, mut head: Block) {
             };
             match once() {
                 Ok(next) => head = next,
+                Err(error)
+                    if error
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+                        && wake.is_some() =>
+                {
+                    let (value, updated) = wake.as_deref().unwrap();
+                    let _ = updated
+                        .wait_timeout_while(
+                            value.lock().unwrap(),
+                            Duration::from_millis(100),
+                            |value| Some(*value) == before,
+                        )
+                        .unwrap();
+                }
                 Err(_) => thread::sleep(Duration::from_millis(100)),
             }
         }
@@ -334,14 +576,27 @@ pub fn push(peer: SocketAddr, dir: PathBuf, mut head: Block) {
 }
 
 pub fn configured_replica() -> Option<std::sync::Arc<crate::validator::CheckpointFactory>> {
-    use std::{env, sync::Arc};
+    use std::env;
     let genesis = PathBuf::from(env::var_os("AGAVE_CHECKPOINT_GENESIS")?);
     Some(Arc::new(move |store, native| {
         let dir = PathBuf::from(env::var("AGAVE_CHECKPOINT_DIR")?);
         let replay = super::PrimaryReplay::from_genesis(&genesis, &dir.join("replay"))?;
-        let custody=env::var_os("AGAVE_TURBINE_RECEIVE").map(|_|super::stream::Custody::open(&dir,&replay)).transpose()?;
+        let streamed = env::var_os("AGAVE_TURBINE_RECEIVE").is_some()
+            || env::var_os("AGAVE_PAIR_LISTEN").is_some();
+        let custody = streamed
+            .then(|| stream::Custody::open(&dir, &replay))
+            .transpose()?;
         let mut replica = super::Replica::new(1, store, dir.join("custody"), replay)?;
         replica.custody=custody.map(Arc::new);
+        if let Ok(age) = env::var("AGAVE_CHECKPOINT_AGE_MS") {
+            let age = Duration::from_millis(age.parse()?);
+            let blocks = env::var("AGAVE_CHECKPOINT_MAX_BLOCKS")?.parse()?;
+            ensure!(
+                replica.custody.is_some() && !age.is_zero() && (1..=64).contains(&blocks),
+                "adaptive cadence requires streaming, a positive age, and a batch of 1–64 blocks"
+            );
+            replica.cadence = Some(Cadence { blocks, age });
+        }
         if let Ok(stall) = env::var("COLLISION_STALL_MS") {
             replica.control = Some(super::control::Voter::open(
                 &dir.join("control"),
@@ -363,6 +618,14 @@ pub fn configured_replica() -> Option<std::sync::Arc<crate::validator::Checkpoin
             replica.source = Some(source);
         }
         let replica = Arc::new(replica);
+        if let Ok(listen) = env::var("AGAVE_OFFER_LISTEN") {
+            let peers = env::var("AGAVE_OFFER_PEERS")?
+                .split(',')
+                .filter(|peer| !peer.is_empty())
+                .map(str::parse)
+                .collect::<Result<_, _>>()?;
+            repair_offers(&replica, listen.parse()?, peers)?;
+        }
         let inbox = replica.clone();
         #[cfg(feature = "handover-test")]
         let seal_limit = env::var_os("AGAVE_TEST_SEAL_LIMIT").map(PathBuf::from);
@@ -370,9 +633,8 @@ pub fn configured_replica() -> Option<std::sync::Arc<crate::validator::Checkpoin
             let mut parent = [0; 40];
             s.read_exact(&mut parent)?;
             let parent: Block = wincode::deserialize_exact(&parent)?;
-            let raw = read_frame(s)?;
             let next = if inbox.custody.is_some() {
-                let seal = super::stream::Seal::decode(&raw)?.context("expected compact source seal")?;
+                let raw = read_frame_limit(s, MAX_SEAL)?;
                 #[cfg(feature = "handover-test")]
                 if let Some(path) = &seal_limit {
                     match fs::read_to_string(path) {
@@ -384,19 +646,18 @@ pub fn configured_replica() -> Option<std::sync::Arc<crate::validator::Checkpoin
                         Err(err) => return Err(err.into()),
                     }
                 }
-                seal.tip(parent, &inbox.replay.lock().unwrap())?;
-                #[cfg(feature = "handover-test")]
-                super::stream::trace_pair("offered", seal.last, parent);
-                seal.last
+                receive_offer(&inbox, parent, raw, "offered")?
             } else {
+                let raw = read_frame(s)?;
                 let checked = inbox
                     .replay
                     .lock()
                     .unwrap()
                     .verify(parent, wincode::deserialize_exact(&raw)?)?;
-                checked.blocks.last().context("empty checkpoint")?.0
+                let last = checked.blocks.last().context("empty checkpoint")?.0;
+                inbox.offer(parent, last, Arc::new(raw));
+                last
             };
-            inbox.offer(parent, Arc::new(raw));
             s.write_all(&wincode::serialize(&next)?)?;
             Ok(())
         })?;

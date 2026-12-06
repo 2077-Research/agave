@@ -1,6 +1,7 @@
 //! Native WAN checkpoint admission and custody for Agave.
 pub mod control;
 pub mod network;
+pub mod pair;
 #[cfg(feature = "handover-test")]
 pub mod private_proof;
 pub mod progress;
@@ -118,6 +119,23 @@ struct History {
     proposals: BTreeMap<Block, recovery::Proposal>,
 }
 
+// The offer cache is speculative. Native admission separately retains the
+// record and originals of each candidate it can vote to protect.
+const MAX_OFFER_PARENTS: usize = 256;
+const MAX_OFFERS_PER_PARENT: usize = 8;
+
+#[derive(Clone)]
+struct Offer {
+    last: Block,
+    bytes: Arc<Vec<u8>>,
+    received: std::time::Instant,
+}
+
+struct Cadence {
+    blocks: u32,
+    age: std::time::Duration,
+}
+
 pub struct Replica {
     start: u64,
     wan: Arc<Blockstore>,
@@ -130,7 +148,8 @@ pub struct Replica {
     banks: Mutex<BTreeMap<Block, recovery::ApplicationBank>>,
     pending: Mutex<BTreeMap<Block, (Block, Vec<u8>)>>,
     sends: Mutex<indexmap::IndexMap<solana_signature::Signature, Arc<Vec<u8>>>>,
-    offers: Mutex<BTreeMap<Block, Arc<Vec<u8>>>>,
+    offers: Mutex<BTreeMap<Block, Vec<Offer>>>,
+    cadence: Option<Cadence>,
 }
 impl fmt::Debug for Replica {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -160,6 +179,7 @@ impl Replica {
             replay: Mutex::new(Arc::new(replay)),
             history: Mutex::default(),
             offers: Mutex::default(),
+            cadence: None,
         })
     }
     pub fn submit_send(&self, parent: Block, wire: Vec<u8>) -> Result<()> {
@@ -185,21 +205,112 @@ impl Replica {
         }
         Ok(())
     }
-    pub fn offer(&self, parent: Block, bytes: Arc<Vec<u8>>) {
+    fn offer(&self, parent: Block, last: Block, bytes: Arc<Vec<u8>>) -> bool {
         let history = self.history.lock().unwrap();
+        let mut hard = self.replay.lock().unwrap().anchor();
         if let Some(root) = history.root {
             let state = history.blocks[&root];
             if state.recovering
                 || parent.slot < state.head.slot
                 || (parent.slot == state.head.slot && parent != state.head)
             {
-                return;
+                return false;
+            }
+            hard = state.head;
+        }
+        let mut offers = self.offers.lock().unwrap();
+        // Future offers cannot use the space reserved for the current hard head.
+        let capacity = MAX_OFFER_PARENTS - usize::from(parent != hard);
+        if !offers.contains_key(&parent) && offers.len() >= capacity {
+            return false;
+        }
+        let candidates = offers.entry(parent).or_default();
+        if candidates.iter().any(|offer| offer.bytes == bytes) {
+            return false;
+        }
+        if candidates.len() == MAX_OFFERS_PER_PARENT {
+            if let Some(source) = &self.source {
+                candidates.retain(|offer| !source.forget_invalid(parent, &offer.bytes));
+            }
+            if candidates.len() == MAX_OFFERS_PER_PARENT {
+                return false;
             }
         }
         if let Some(source) = &self.source {
             let _ = source.request(parent, &bytes, None);
         }
-        self.offers.lock().unwrap().insert(parent, bytes);
+        let index = candidates.partition_point(|offer| offer.last >= last);
+        candidates.insert(
+            index,
+            Offer {
+                last,
+                bytes,
+                received: std::time::Instant::now(),
+            },
+        );
+        true
+    }
+
+    fn ready_offer(&self, parent: Block) -> Option<Offer> {
+        self.offers
+            .lock()
+            .unwrap()
+            .get(&parent)?
+            .iter()
+            .find_map(|offer| {
+                self.source
+                    .as_ref()
+                    .is_none_or(|source| source.ready(parent, &offer.bytes))
+                    .then(|| offer.clone())
+            })
+    }
+
+    fn checkpoint(&self, parent: Block) -> Option<Arc<Vec<u8>>> {
+        let first = self.ready_offer(parent)?;
+        let Some(cadence) = &self.cadence else {
+            return Some(first.bytes);
+        };
+        // One-block offers let any leader form a contiguous batch from the
+        // actual parent, independent of earlier leaders' batch sizes.
+        let mut last = first.clone();
+        let mut count = 1;
+        while count < cadence.blocks {
+            let Some(next) = self.ready_offer(last.last) else {
+                break;
+            };
+            last = next;
+            count += 1;
+        }
+        if count < cadence.blocks && first.received.elapsed() < cadence.age {
+            return None;
+        }
+        if count == 1 {
+            return Some(first.bytes);
+        }
+        let mut seal = stream::Seal::decode(&last.bytes).ok().flatten()?;
+        seal.parent = parent;
+        seal.count = count;
+        // Each component has replayed locally. The merged range still goes
+        // through the ordinary checkpoint gate before a local native vote.
+        let wire = seal.encode().ok()?;
+        let _ = self.source.as_ref()?.request(parent, &wire, None);
+        Some(Arc::new(wire))
+    }
+
+    fn offer_parents(&self) -> Vec<Block> {
+        let history = self.history.lock().unwrap();
+        let root = history.root.map(|root| history.blocks[&root]);
+        if root.is_some_and(|state| state.recovering) {
+            return Vec::new();
+        }
+        let first = root.map_or_else(|| self.replay.lock().unwrap().anchor(), |state| state.head);
+        let mut parents = vec![first];
+        for state in history.blocks.values().rev().take(8) {
+            if !state.recovering && !parents.contains(&state.head) {
+                parents.push(state.head);
+            }
+        }
+        parents
     }
     fn admit(&self, block: Block) -> Result<()> {
         self.admit_locked(block, &mut self.history.lock().unwrap())
@@ -483,6 +594,10 @@ impl Replica {
         for id in path.into_iter().rev() {
             self.admit_locked(id, &mut history)?;
             let state = history.blocks[&id];
+            let checkpoint = !state.recovering
+                && history
+                    .root
+                    .is_none_or(|root| history.blocks[&root].head != state.head);
             if let Some((parent, wire)) = self.pending.lock().unwrap().get(&state.head) {
                 let bank = self
                     .banks
@@ -509,6 +624,9 @@ impl Replica {
             saved.save(&self.dir)?;
             history.root = Some(id);
             self.prune(id, &mut history);
+            if checkpoint {
+                stream::trace_pair("checkpoint-applied", state.head, id);
+            }
         }
         self.observe_root(&history)
     }
@@ -582,11 +700,18 @@ impl CheckpointPolicy for Replica {
                 return control::wrap(&normal, control::ENTER, &key(head), &cert);
             }
         }
-        let offers = self.offers.lock().unwrap();
-        let batch = offers.get(&head).filter(|bytes| {
-            self.source.as_ref().is_none_or(|source| source.request(head, bytes, None).is_ok())
-        });
-        wincode::serialize(&(parent, batch.map(|b| b.as_slice())))
+        let offer = self.checkpoint(head);
+        if stream::trace_enabled()
+            && let Some(wire) = &offer
+            && let Ok(Some(seal)) = stream::Seal::decode(wire)
+        {
+            stream::trace_pair("checkpoint-proposed", seal.last, parent);
+            eprintln!(
+                "CHECKPOINT_SIZE {} {} {}",
+                seal.last.slot, seal.last.block_id, seal.count
+            );
+        }
+        wincode::serialize(&(parent, offer.as_ref().map(|bytes| bytes.as_slice())))
             .expect("serializable checkpoint")
     }
     fn finalized(&self, block: Block) {
@@ -907,7 +1032,7 @@ mod tests {
             );
         }
         // An obsolete or post-takeover offer cannot repopulate the cache.
-        replica.offer(anchor, Arc::new(vec![]));
+        replica.offer(anchor, anchor, Arc::new(vec![]));
         assert!(replica.offers.lock().unwrap().is_empty());
         drop(initial);
         drop(replica);

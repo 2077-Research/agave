@@ -9,14 +9,91 @@ use solana_ledger::shred::Shred;
 use solana_net_utils::SocketAddrSpace;
 use solana_pubkey::Pubkey;
 use std::{
+    fs::{File, OpenOptions},
     io,
+    io::{Read, Seek, Write},
     net::{SocketAddr, UdpSocket},
     path::Path,
     sync::OnceLock,
     thread,
+    time::Duration,
 };
 
 type Member = (Pubkey, u64, SocketAddr);
+
+pub fn trace_egress(kind: &str, bytes: usize, queue: usize) {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    if bytes != 0 && *ENABLED.get_or_init(|| std::env::var_os("AGAVE_EGRESS_TRACE").is_some()) {
+        eprintln!("SOURCE_BYTES {kind} {bytes} {queue}");
+    }
+}
+
+/// A shared budget for cross-tier original payloads in single-host experiments.
+/// Each producer opens the same file independently. The lock covers only the
+/// reservation, leaving transmission and waiting outside the critical section.
+pub struct SourceBudget {
+    file: File,
+    bits_per_second: std::num::NonZeroU64,
+}
+
+impl SourceBudget {
+    pub fn from_env() -> io::Result<Option<Self>> {
+        let Some(path) = std::env::var_os("AGAVE_SITE_QUEUE") else {
+            return Ok(None);
+        };
+        let bits_per_second = std::env::var("AGAVE_SITE_BPS")
+            .map_err(io::Error::other)?
+            .parse()
+            .map_err(io::Error::other)?;
+        let file = OpenOptions::new().read(true).write(true).open(path)?;
+        Ok(Some(Self {
+            file,
+            bits_per_second,
+        }))
+    }
+
+    pub fn limit(&mut self, bytes: usize) -> io::Result<()> {
+        let duration =
+            (bytes as u128 * 8_000_000_000).div_ceil(u128::from(self.bits_per_second.get()));
+        let duration = u64::try_from(duration).map_err(io::Error::other)?;
+        self.file.lock()?;
+        let reserve = || -> io::Result<u64> {
+            self.file.rewind()?;
+            let mut next = [0; 8];
+            self.file.read_exact(&mut next)?;
+            let end = u64::from_le_bytes(next)
+                .max(monotonic_ns()?)
+                .saturating_add(duration);
+            self.file.rewind()?;
+            self.file.write_all(&end.to_le_bytes())?;
+            Ok(end)
+        };
+        let mut reserve = reserve;
+        let end = reserve();
+        self.file.unlock()?;
+        thread::sleep(Duration::from_nanos(end?.saturating_sub(monotonic_ns()?)));
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+fn monotonic_ns() -> io::Result<u64> {
+    let mut clock = std::mem::MaybeUninit::<libc::timespec>::uninit();
+    // `clock` is initialized by clock_gettime when it succeeds.
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, clock.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let clock = unsafe { clock.assume_init() };
+    Ok(clock.tv_sec as u64 * 1_000_000_000 + clock.tv_nsec as u64)
+}
+
+#[cfg(not(unix))]
+fn monotonic_ns() -> io::Result<u64> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "shared source budget requires Unix",
+    ))
+}
 
 fn roster(path: &Path) -> io::Result<Vec<Member>> {
     let mut members = Vec::new();
@@ -55,11 +132,25 @@ pub(crate) fn publish(leader: Pubkey, shreds: &[Shred]) {
         let members = roster(Path::new(&path)).expect("invalid WAN stream roster");
         let tree = stream_tree::<BroadcastStage>(leader, &members);
         let socket = UdpSocket::bind("0.0.0.0:0").expect("source stream socket");
+        let mut budget = SourceBudget::from_env().expect("invalid shared source budget");
         let (send, recv) = bounded::<Vec<Shred>>(32);
         thread::Builder::new()
             .name("source-turbine".into())
             .spawn(move || {
                 while let Ok(batch) = recv.recv() {
+                    let queue = recv.len() + 1;
+                    if let Some(budget) = &mut budget
+                        && let Err(error) = budget.limit(
+                            batch
+                                .iter()
+                                .map(|shred| shred.payload().as_ref().len())
+                                .sum(),
+                        )
+                    {
+                        log::warn!("source budget: {error}");
+                        continue;
+                    }
+                    let mut sent = 0;
                     for shred in batch {
                         if trace && shred.is_data() && shred.index() == 0 {
                             eprintln!(
@@ -73,10 +164,12 @@ pub(crate) fn publish(leader: Pubkey, shreds: &[Shred]) {
                         }
                         if let Some(peer) = tree.get_broadcast_peer(&shred.id())
                             && let Some(addr) = peer.tvu(solana_gossip::contact_info::Protocol::UDP)
+                            && let Ok(bytes) = socket.send_to(shred.payload().as_ref(), addr)
                         {
-                            let _ = socket.send_to(shred.payload().as_ref(), addr);
+                            sent += bytes;
                         }
                     }
+                    trace_egress("lan-turbine", sent, queue);
                 }
             })
             .expect("source stream worker");
@@ -118,7 +211,7 @@ impl Receiver {
     }
 
     /// Caller verifies the original leader signature before forwarding.
-    pub fn relay(&self, leader: &Pubkey, shred: &Shred) -> io::Result<()> {
+    pub fn relay(&self, leader: &Pubkey, shred: &Shred) -> io::Result<usize> {
         let (_, addrs) = self
             .tree
             .get_retransmit_addrs(
@@ -128,10 +221,11 @@ impl Receiver {
                 &SocketAddrSpace::new(true),
             )
             .map_err(io::Error::other)?;
+        let mut sent = 0;
         for addr in addrs {
-            self.socket.send_to(shred.payload().as_ref(), addr)?;
+            sent += self.socket.send_to(shred.payload().as_ref(), addr)?;
         }
-        Ok(())
+        Ok(sent)
     }
 }
 
@@ -162,15 +256,18 @@ impl Receiver {
                 let sender = sender.clone();
                 let schedules = source_schedules.clone();
                 move |batch: ShredBatch| {
+                    let mut sent = 0;
                     for bytes in batch {
                         if let Ok(shred) = Shred::new_from_serialized_shred(bytes)
                             && let Some(key) =
                                 schedules.slot_leader_at(shred.slot(), None).map(|v| v.id)
                             && shred.verify(&key)
+                            && let Ok(bytes) = sender.relay(&key, &shred)
                         {
-                            let _ = sender.relay(&key, &shred);
+                            sent += bytes;
                         }
                     }
+                    trace_egress("wan-turbine-relay", sent, 0);
                 }
             },
         )?;
@@ -234,7 +331,9 @@ impl Receiver {
                         }
                         signatures.put(key, ());
                     }
-                    let _ = receiver.relay(&leader, &shred);
+                    if let Ok(bytes) = receiver.relay(&leader, &shred) {
+                        trace_egress("wan-turbine-relay", bytes, 0);
+                    }
                     let _ = stage.try_send(VerifiedShred {
                         shred,
                         is_repaired: false,

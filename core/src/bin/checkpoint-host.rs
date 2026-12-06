@@ -265,7 +265,8 @@ fn main() -> Result<()> {
             let proofs = state.join("proofs");
             network::proof_server(a[4].parse()?, proofs.clone())?;
             let k: usize = a[5].parse()?;
-            let compact = env::var_os("AGAVE_TURBINE_PUBLISH").is_some();
+            let pair_peers = env::var("AGAVE_PAIR_PEERS").ok();
+            let compact = pair_peers.is_some() || env::var_os("AGAVE_TURBINE_PUBLISH").is_some();
             let receipts = env::var("AGAVE_CERT_LISTEN").ok();
             if let Some(addr) = &receipts {
                 network::serve_certificates(
@@ -281,19 +282,55 @@ fn main() -> Result<()> {
                     state.join("source-reader"),
                 )?;
             }
+            if let Some(peers) = pair_peers {
+                let peers: Vec<SocketAddr> = peers
+                    .split(',')
+                    .filter(|peer| !peer.is_empty())
+                    .map(str::parse)
+                    .collect::<Result<_, _>>()?;
+                if !peers.is_empty() {
+                    let ledger = ledger.clone();
+                    let secondary = state.join("pair-reader");
+                    thread::spawn(move || {
+                        if let Err(error) = checkpoint::pair::publish(&ledger, &secondary, peers) {
+                            eprintln!("paired publication failed: {error:#}");
+                            std::process::exit(1);
+                        }
+                    });
+                }
+            }
             if a.len() > 6 {
                 let out = if k == 1 && !compact {
                     proofs.clone()
                 } else {
                     state.join("checkpoints")
                 };
-                for host in &a[6..] {
-                    network::push(host.parse()?, out.clone(), head);
+                let peers = a[6..]
+                    .iter()
+                    .map(|host| host.parse())
+                    .collect::<Result<Vec<_>, _>>()?;
+                if !compact {
+                    for peer in &peers {
+                        network::push(*peer, out.clone(), head);
+                    }
                 }
                 if k != 1 || compact {
                     let ledger = ledger.clone();
                     thread::spawn(move || {
-                        if let Err(e) = network::publish(&ledger, &out, head, k, compact) {
+                        let events = env::var_os("AGAVE_CHECKPOINT_EVENTS").map(PathBuf::from);
+                        let result = if compact {
+                            network::publish_checkpoints(
+                                &ledger,
+                                &out,
+                                head,
+                                k,
+                                events.as_deref(),
+                                peers,
+                            )
+                        } else {
+                            network::publish(&ledger, &out, head, k, false)
+                        };
+                        if let Err(e) = result {
                             eprintln!("checkpoint publication failed: {e:#}");
                             std::process::exit(1);
                         }
@@ -383,7 +420,24 @@ fn main() -> Result<()> {
                                     .context("missing registered recovery committee")?;
                                 committee.verify(&boundary, &data)?;
                                 progress.enter_recovery(committee);
+                                let timing = env::var_os("AGAVE_BENCH_RECOVERY").is_some();
+                                if timing {
+                                    println!(
+                                        "AUTHORITY_VERIFIED {} {} {}",
+                                        app.slot,
+                                        app.block_id,
+                                        monotonic_ns()
+                                    );
+                                }
                                 let bank = local.independent_bank(app)?;
+                                if timing {
+                                    println!(
+                                        "RECOVERY_READY {} {} {}",
+                                        app.slot,
+                                        app.block_id,
+                                        monotonic_ns()
+                                    );
+                                }
                                 println!(
                                     "TAKEOVER {} {} {}",
                                     app.slot,

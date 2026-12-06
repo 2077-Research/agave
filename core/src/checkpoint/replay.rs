@@ -105,6 +105,25 @@ impl SourceReplay {
             }
         }
     }
+
+    pub(super) fn ready(&self, parent: Block, raw: &[u8]) -> bool {
+        let key = (parent, solana_sha256_hasher::hash(raw));
+        matches!(
+            self.states.lock().unwrap().get(&key),
+            Some(State::Ready(..))
+        )
+    }
+
+    pub(super) fn forget_invalid(&self, parent: Block, raw: &[u8]) -> bool {
+        let key = (parent, solana_sha256_hasher::hash(raw));
+        let mut states = self.states.lock().unwrap();
+        if matches!(states.get(&key), Some(State::Invalid)) {
+            states.remove(&key);
+            true
+        } else {
+            false
+        }
+    }
     pub fn prune(&self, head: Block, recovering: bool) {
         let mut finalized = self.finality.lock().unwrap();
         if *finalized != Some((head, recovering)) {

@@ -1,0 +1,69 @@
+# Agave paired delivery and checkpoint repair
+
+Paired transport gives each WAN validator one configured LAN sender. A sender forwards complete leader-signed originals from its local Agave ledger before it needs a LAN certificate. WAN validators authenticate the exact block, retain it durably, and replay it through the existing source path. Each pair has a bounded send queue. An original that misses the direct path can arrive through exact-block repair from another WAN validator. Native LAN Turbine continues to distribute within the primary committee.
+
+Certified offers travel separately. The LAN source sidecar can publish from a validated native finality event once it has the required block ancestry. It also scans the rooted ledger to catch up after startup or missed events. WAN validators can fetch an offer from their peers by exact application parent. A peer serves an offer after local replay and checks complete. The WAN leader can use a ready offer for its current parent, and every protective vote still passes native admission.
+
+Fixed cadence uses the configured number of LAN blocks per checkpoint. In age mode, the LAN sends certified one-block offers. The WAN leader groups locally ready offers into a contiguous range of at most the configured size, or proposes a shorter ready range when its oldest offer reaches the age limit. Takeover still requires the existing stall certificate for the exact hard head.
+
+## Loopback results
+
+With seed 2077 and a 12-second stall window, voter 4 was the sole direct recipient of the trailing checkpoint offer in both trials. Voter 1 fetched the offer after the cut and finalized it at native slot 18. Voter 4's next turn was slot 44. Verified takeover took 13.17 and 13.28 seconds from the cut. The two clients verified execution in the first recovery successor at 13.66 and 13.79 seconds. All five WAN voters converged to that successor in each trial. The previous isolated-offer fixture observed a 22.48-second takeover when voter 4 carried the checkpoint in its own slot-52 window. [Prior isolated trial](README.md)
+
+In those seeded trials, voter 1 took 0.12–0.18 seconds from local offer readiness to proposal and another 0.12–0.24 seconds from proposal to hard application. The gap between the later client authority verification and the later recovery-bank readiness was 0.06–0.10 seconds. The configured stall window accounted for most of the observed cut-to-takeover interval.
+
+With paired delivery, publication from native finality, and WAN offer repair enabled together, voter 1 finalized the isolated offer at slot 19. Verified takeover took 13.23 seconds and verified execution in the first recovery successor took 13.74 seconds.
+
+Both transports passed both coordinated trials with the same validator seed, a 100 Mbit/s LAN payload cap, and a two-second stall window. The clients preserved the private hard checkpoint and verified the recovery transfer in all four trials.
+
+| Cross-tier transport | Verified takeover | First verified recovery execution |
+| --- | ---: | ---: |
+| Paired | 3.10–3.25 s | 3.65–3.85 s |
+| Turbine | 2.99–3.08 s | 3.45–3.65 s |
+
+With the pair to voter 0 disabled, both trials recovered originals spanning source slots 7, 6, 5, and 4 in that order. The logs match the repaired checkpoint tip to its native admission and subsequent protective vote. The two observers verified the checkpoint and its recovery transfer.
+
+In the 90-second paired workload, the sender offered 556,972 transfers. Every 10-second measurement window contained transfers with verified hard execution, and the independent certificate and execution readers both advanced. Each of the four WAN voters applied 133 hard checkpoints across startup, load, and drain. The longest observed gap between hard checkpoints was 4.15 seconds, and no voter applied takeover with the LAN active. At each recorded WAN checkpoint application there were at most four newer published checkpoints waiting. Every WAN voter replayed at least one exact LAN block before its first compact offer was published.
+
+The 15-second idle probe also passed with the ordinary stall timer active. Each WAN voter applied six hard checkpoints. The longest observed gap between those checkpoints was 1.22 seconds.
+
+The fixed one-, four-, and eight-block configurations verified recovery. The adaptive configuration with an eight-block maximum and a 450 ms age limit carried batches of two, five, and eight blocks in the recorded run. The two-block maximum with a four-second age limit carried one- and two-block batches. Each cutoff preserved the clients' hard history and verified a new recovery transfer.
+
+These are single-host loopback observations. Geographic performance, production timeout sizing, and recovery using persisted votes alone remain outside the measurements. [Per-run evidence](results/port.json)
+
+## Run the checks
+
+Build the development fixture as described in the handover README. The runs below use fixed local ports and need to run serially. The development fixture delays delivery of native votes to construct the client-held checkpoint test. [Bundle instructions](README.md)
+
+```sh
+package="$work/package"
+python3 "$package/handover.py" "$work/offer-repair" \
+    --uncoordinated --race-seal --offer-voter 4 --repair-offers --stall-ms 12000 --trials 3
+python3 "$package/handover.py" "$work/offer-repair-seeded" \
+    --uncoordinated --race-seal --offer-voter 4 --repair-offers --stall-ms 12000 --seed 2077 --trials 2
+python3 "$package/handover.py" "$work/combined" \
+    --uncoordinated --race-seal --offer-voter 4 --repair-offers --transport paired --publish-events \
+    --stall-ms 12000 --seed 2077 --trials 1
+python3 "$package/handover.py" "$work/paired" \
+    --transport paired --repair-offers --site-bps 100000000 --seed 2077 --stall-ms 2000 --trials 2
+python3 "$package/handover.py" "$work/turbine" \
+    --transport turbine --repair-offers --site-bps 100000000 --seed 2077 --stall-ms 2000 --trials 2
+python3 "$package/handover.py" "$work/pair-out" \
+    --transport paired --drop-pair 0 --repair-offers --site-bps 100000000 --seed 2077 --stall-ms 2000 --trials 2
+python3 "$package/smoke.py" "$work/age" \
+    --transport paired --repair-offers --publish-events --batch 8 --checkpoint-age-ms 450 --stall-ms 12000
+python3 "$package/smoke.py" "$work/age-full" \
+    --transport paired --repair-offers --publish-events --batch 2 --checkpoint-age-ms 4000 --stall-ms 12000
+for batch in 1 8; do
+    python3 "$package/smoke.py" "$work/fixed-$batch" \
+        --transport paired --repair-offers --publish-events --batch "$batch" --stall-ms 12000 --site-bps 100000000
+done
+python3 "$package/smoke.py" "$work/idle" \
+    --transport paired --repair-offers --publish-events --batch 4 --probe-seconds 15 --stall-ms 12000
+python3 "$package/smoke.py" "$work/load" \
+    --transport paired --repair-offers --publish-events --batch 4 --sustain --stall-ms 12000 --site-bps 100000000
+```
+
+`--stall-ms` with `--load`, `--sustain`, or `--probe-seconds` keeps the LAN active and checks that WAN hard checkpoints advance without applying takeover. `--site-bps` uses one shared payload pacing budget across the LAN senders on a single host. The output `egress.json` gives successful original payload transfers, sampled sender depth including the in-flight item, and paired sends dropped or failed at the application layer. Paired payloads are counted after the receiver confirms durable custody. The counts exclude transport headers, kernel retransmission, and traffic from native consensus and the offer repair service. LAN original responses can include client reads as well as validator repair.
+
+The handover runner samples the native leader schedule at each isolation cutoff and checks the actual subsequent carrier. The optional seed pins the test validator identities and native leader schedule, while the driver observes the cutoff slot in each run. It retains both clients’ proof observations and each voter’s hard-head and takeover times. The client records verified authority, recovery-bank readiness, and verified execution separately. The existing takeover endpoint is retained for comparison with the previous sweep. [Original sweep](README.md)

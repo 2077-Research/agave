@@ -22,6 +22,7 @@ import standalone
 HERE=Path(__file__).resolve().parent
 TOOLS=HERE if (HERE/"collision/checkpoint-host").exists() else HERE.parent/"build/agave-host-tools"
 PROOF=TOOLS/"collision/checkpoint-host"
+OFFER_PORT = 1
 
 
 def address(peer,offset=0):
@@ -36,6 +37,11 @@ def setup(args):
         peers["primary"]=peers["wan"]
         peers["primary_weights"]=peers.get("wan_weights",[1]*len(peers["wan"]))
     load_accounts=getattr(args,"load_accounts",0)
+    paired = getattr(args, "transport", "turbine") == "paired"
+    drop_pair = getattr(args, "drop_pair", None)
+    checkpoint_age = getattr(args, "checkpoint_age_ms", 0)
+    publish_events = getattr(args, "publish_events", False)
+    fixture_seed = getattr(args, "seed", None)
     # Pinned solana-clock 4.0.0 default for 300 ms slots. Development genesis
     # otherwise calibrates each tier separately on the roster preparation host.
     slot_ms = getattr(args, "slot_ms", 300)
@@ -46,6 +52,12 @@ def setup(args):
     if check_stream and (args.batch != 4 or args.stall_ms):
         raise ValueError("stream check requires four-block checkpoints and a live primary")
     tiers=["primary","wan"] if args.batch else ["primary"]
+    if paired and not args.batch:
+        raise ValueError("paired delivery requires checkpoints")
+    if checkpoint_age < 0 or (checkpoint_age and not 1 <= args.batch <= 64):
+        raise ValueError("adaptive cadence requires a positive age and a batch of 1–64 blocks")
+    if publish_events and not args.batch:
+        raise ValueError("event publication requires checkpoints")
     used=set()
     weights={}
     for tier in tiers:
@@ -73,7 +85,8 @@ def setup(args):
             stake_reserve=None
             if len(set(weights[tier]))>1:
                 stake_reserve=int(subprocess.check_output([PROOF,"stake-reserve"],text=True))
-            standalone.create(group,weights[tier],stake_reserve,load_accounts if tier=="primary" else 0,hashes_per_tick,slot_ms)
+            standalone.create(group,weights[tier],stake_reserve,load_accounts if tier=="primary" else 0,
+                              hashes_per_tick,slot_ms,None if fixture_seed is None else f"{fixture_seed}:{tier}")
             shutil.copyfile(group/"client/genesis.txt", client/f"{tier}-genesis.txt")
             shutil.copytree(group/"genesis",client/tier)
             if tier=="primary": shutil.copyfile(group/"client/faucet.json",client/"sender.json")
@@ -98,10 +111,16 @@ def setup(args):
                         shutil.move(work/"control"/f"voter-{i}.key",node/"control")
                 spec=dict(receipts=bool(load_accounts and tier=="primary" and i==0),role=tier,index=i,peer=peer,entrypoint=peers[tier][0],push=dests,batch=args.batch,
                           stall_ms=args.stall_ms,ballots=[address(p,7) for p in peers[tier] if p!=peer])
+                if checkpoint_age:
+                    spec["checkpoint_age_ms"] = checkpoint_age
+                if publish_events and tier == "primary":
+                    spec["publish_events"] = True
                 if check_stream:
                     spec["check_stream"] = True
                 (node/"node.json").write_text(json.dumps(spec,indent=2))
     if args.batch:
+        if drop_pair is not None and (not paired or not 0 <= drop_pair < len(peers["wan"])):
+            raise ValueError("select a WAN voter in paired mode")
         roster=[]
         for i,peer in enumerate(peers["wan"]):
             node=root/"wan"/str(i)
@@ -113,7 +132,17 @@ def setup(args):
                 (node/"stream-roster").write_text("\n".join(roster)+"\n")
                 spec=json.loads((node/"node.json").read_text())
                 spec["originals"]=[address(p,9) for p in peers["wan"]+peers["primary"] if p!=peer]
+                if paired:
+                    spec["paired"] = True
+                    if role == "primary":
+                        spec["pairs"] = [address(wan, 2) for j, wan in enumerate(peers["wan"])
+                                         if j % len(peers["primary"]) == i and j != drop_pair]
+                    elif i == drop_pair:
+                        # Exercise WAN repair when this direct LAN path is unavailable.
+                        spec["originals"] = [address(p, 9) for p in peers["wan"] if p != peer]
                 if role=="wan":spec["stream_key"]=roster[i].split()[0]
+                if role == "wan" and getattr(args, "repair_offers", False):
+                    spec["offer_peers"] = [address(p, OFFER_PORT) for p in peers["wan"] if p != peer]
                 (node/"node.json").write_text(json.dumps(spec,indent=2))
     (client/"peers.json").write_text(json.dumps({t:peers[t] for t in tiers}))
     if load_accounts:
@@ -139,17 +168,31 @@ def node(path):
     if spec["batch"]:
         env["AGAVE_SOURCE_LISTEN"]=address(peer,9)
         if wan:
-            env.update(AGAVE_TURBINE_RECEIVE=str(path/"stream-roster"),AGAVE_STREAM_ID=spec["stream_key"],
-                       AGAVE_SOURCE_PEERS=",".join(spec["originals"]))
+            env["AGAVE_SOURCE_PEERS"] = ",".join(spec["originals"])
+            if spec.get("paired"):
+                env["AGAVE_PAIR_LISTEN"] = address(peer, 2)
+            else:
+                env.update(AGAVE_TURBINE_RECEIVE=str(path/"stream-roster"),AGAVE_STREAM_ID=spec["stream_key"])
+        elif spec.get("paired"):
+            env["AGAVE_PAIR_PEERS"] = ",".join(spec["pairs"])
         else:
             env["AGAVE_TURBINE_PUBLISH"]=str(path/"stream-roster")
     if wan:
         env.update(AGAVE_CHECKPOINT_GENESIS=str(path/"primary"),AGAVE_CHECKPOINT_DIR=str(path),
                    AGAVE_CHECKPOINT_LISTEN=address(peer,6))
+        if "offer_peers" in spec:
+            env.update(AGAVE_OFFER_LISTEN=address(peer, OFFER_PORT),
+                       AGAVE_OFFER_PEERS=",".join(spec["offer_peers"]))
+        if spec.get("checkpoint_age_ms"):
+            env.update(AGAVE_CHECKPOINT_AGE_MS=str(spec["checkpoint_age_ms"]),
+                       AGAVE_CHECKPOINT_MAX_BLOCKS=str(spec["batch"]))
         if spec["stall_ms"]:
             env.update(COLLISION_STALL_MS=str(spec["stall_ms"]),COLLISION_VOTER=str(spec["index"]),
                        AGAVE_CONTROL_LISTEN=address(peer,7),AGAVE_CONTROL_PEERS=",".join(spec["ballots"]))
-    side=[PROOF,"source",path/"genesis",path/"ledger",path/"proofs",address(peer,8),str(max(1,spec["batch"])),*spec["push"]]
+    if spec.get("publish_events"):
+        env["AGAVE_CHECKPOINT_EVENTS"] = "checkpoint-events.sock"
+    wire_batch = 1 if spec.get("checkpoint_age_ms") else max(1, spec["batch"])
+    side=[PROOF,"source",path/"genesis",path/"ledger",path/"proofs",address(peer,8),str(wire_batch),*spec["push"]]
     class PrimaryCut(Exception):
         pass
 
@@ -208,6 +251,8 @@ async def watch_proofs(path,roster,stage,state,recover=False,blocks=False,peer_i
         env["AGAVE_SOURCE_PEERS"]=",".join(address(p,9) for p in roster["wan"])
     if blocks:env["AGAVE_BENCH_BLOCKS"]="1"
     if native_heads:env["AGAVE_TEST_NATIVE_HEADS"]="1"
+    if wan and recover:
+        env["AGAVE_BENCH_RECOVERY"] = "1"
     return await asyncio.create_subprocess_exec(*command,env=env,stdout=asyncio.subprocess.PIPE)
 
 
@@ -255,6 +300,8 @@ async def client(path,recover,restart=False,wait_after_takeover=False,show_block
     url="http://"+address(roster["primary"][0],4);watchers=[]
     blocks = {}
     native = {}
+    authority_times = {}
+    recovery_times = {}
     pending = None
     pending_hard = set()
     cut_requested = False
@@ -296,6 +343,10 @@ async def client(path,recover,restart=False,wait_after_takeover=False,show_block
                 slot, block_id = int(row[1]), row[2]
                 if native[p].setdefault(slot, block_id) != block_id:
                     raise RuntimeError(f"hard observer verified conflicting native IDs at slot {slot}")
+            if row[0] == "AUTHORITY_VERIFIED":
+                authority_times[p] = (int(row[1]), row[2], int(row[3]))
+            if row[0] == "RECOVERY_READY":
+                recovery_times[p] = (int(row[1]), row[2], int(row[3]))
             if p in blocks and row[:2] == ["ORDER", "hard"] and row[-1] == pending:
                 pending_hard.add(p)
             if row[0]==prefix and (signature is None or row[-1]==signature):return row
@@ -403,6 +454,10 @@ async def client(path,recover,restart=False,wait_after_takeover=False,show_block
             )):
                 raise RuntimeError("the takeover ancestry fails to preserve the client-verified hard checkpoint")
             client_times = {"takeover_verified": time.monotonic_ns()}
+            boundary = (takeover["slot"], takeover["block_id"])
+            for stage, observations in (("authority_verified", authority_times), ("recovery_ready", recovery_times)):
+                if all(p in observations and observations[p][:2] == boundary for p in observers):
+                    client_times[stage] = max(observations[p][2] for p in observers)
             print(*row,flush=True)
             if wait_after_takeover:
                 await wait_driver()
@@ -460,6 +515,10 @@ if __name__=="__main__":
     sub=parser.add_subparsers(dest="action",required=True)
     init=sub.add_parser("setup");init.add_argument("inventory",type=Path);init.add_argument("directory",type=Path)
     init.add_argument("--batch",type=int,default=0);init.add_argument("--stall-ms",type=int,default=0)
+    init.add_argument("--repair-offers",action="store_true")
+    init.add_argument("--transport",choices=("turbine","paired"),default="turbine")
+    init.add_argument("--publish-events",action="store_true")
+    init.add_argument("--checkpoint-age-ms",type=int,default=0)
     init.add_argument("--check-stream", action="store_true")
     init.add_argument("--slot-ms", type=int, choices=(20,300), default=300)
     init.add_argument("--native-wan",action="store_true",help="run stock Agave on the WAN validators in this inventory")

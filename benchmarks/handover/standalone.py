@@ -2,6 +2,7 @@
 import argparse
 import base64
 from contextlib import ExitStack
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -44,7 +45,8 @@ def sign_transfer(signing,recipient,blockhash,lamports):
     return base58.b58encode(signature).decode(),bytes([1])+signature+message
 
 
-def create(work,weights=(1,1,1,1),stake_reserve=None,load_accounts=0,hashes_per_tick=None,slot_ms=300):
+def create(work,weights=(1,1,1,1),stake_reserve=None,load_accounts=0,hashes_per_tick=None,slot_ms=300,
+           fixture_seed=None):
     client=work/"client"
     client.mkdir()
     def key(path):
@@ -81,7 +83,13 @@ def create(work,weights=(1,1,1,1),stake_reserve=None,load_accounts=0,hashes_per_
     for i,weight in enumerate(weights):
         node=work/str(i);node.mkdir()
         keys=[node/(k+".json") for k in ("identity","vote","stake")]
-        for path in keys: key(path)
+        for path in keys:
+            if fixture_seed is None:
+                key(path)
+            else:
+                seed = hashlib.sha256(f"agave-loopback:{fixture_seed}:{i}:{path.stem}".encode()).digest()
+                signing = SigningKey(seed)
+                path.write_text(json.dumps(list(seed + bytes(signing.verify_key))))
         bls=subprocess.check_output([BIN/"solana-keygen","bls-pubkey",keys[0]],text=True).strip()
         if stake_reserve is None or i==0:
             genesis.extend(["--bootstrap-validator",*keys,"--bootstrap-validator-bls-pubkey",bls])

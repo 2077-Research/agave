@@ -84,6 +84,39 @@ def voter_clocks(directory):
     return clocks
 
 
+def egress_summary(output):
+    totals = {}
+    dropped = 0
+    for log in sorted(output.glob("primary-*-*.log")) + sorted(output.glob("wan-*-*.log")):
+        with log.open(errors="replace") as lines:
+            for line in lines:
+                if line.startswith("SOURCE_BYTES "):
+                    _, kind, size, depth = line.split()
+                    row = totals.setdefault(kind, {"bytes": 0, "max_in_flight_or_queued": 0})
+                    row["bytes"] += int(size)
+                    row["max_in_flight_or_queued"] = max(row["max_in_flight_or_queued"], int(depth))
+                elif line.startswith("TURBINE ") and line.split()[2] == "pair-dropped":
+                    dropped += 1
+    (output/"egress.json").write_text(json.dumps(dict(payload_by_path=totals, paired_drops=dropped), indent=2)+"\n")
+
+
+def verify_active_stall(directory, output):
+    from turbine_smoke import events
+
+    clocks = voter_clocks(directory)
+    (output/"voter-clocks.json").write_text(json.dumps(clocks, indent=2)+"\n")
+    gaps = {}
+    for voter, stamps in clocks.items():
+        if any(name.startswith("authority-") for name in stamps):
+            raise RuntimeError(f"WAN voter {voter} applied takeover with the primary active")
+        rows = events(directory/"wan"/voter/"validator.log")
+        advances = sorted(r["time"] for r in rows if r["event"] == "checkpoint-applied")
+        if len(advances) < 2:
+            raise RuntimeError(f"WAN voter {voter} saw fewer than two hard checkpoints")
+        gaps[voter] = dict(advances=len(advances), max_gap_s=max(b-a for a, b in zip(advances, advances[1:]))/1e9)
+    (output/"hard-progress.json").write_text(json.dumps(gaps, indent=2)+"\n")
+
+
 async def partial_offer(directory, after):
     """Sample a cutoff while a trailing LAN checkpoint is still being distributed."""
     from contextlib import ExitStack
@@ -112,15 +145,54 @@ async def partial_offer(directory, after):
                 await asyncio.sleep(.005)
 
 
+async def cut_schedule(directory):
+    nodes = sorted((directory / "wan").glob("*/node.json"))
+    specs = [json.loads(node.read_text()) for node in nodes]
+    url = "http://" + address(specs[0]["peer"], 4)
+    slot = await asyncio.to_thread(rpc, url, "getSlot", [{"commitment": "processed"}])
+    leaders = await asyncio.to_thread(rpc, url, "getSlotLeaders", [slot + 1, 128])
+    indices = {spec["stream_key"]: i for i, spec in enumerate(specs)}
+    return {slot + 1 + i: indices[leader] for i, leader in enumerate(leaders)}
+
+
+def verify_offer_repair(directory, proof, origin, cut):
+    from turbine_smoke import events
+
+    target = (proof["trailing_offer"]["slot"], proof["trailing_offer"]["block_id"])
+    schedule = proof["cut_schedule"]
+    last = min(slot for slot, leader in schedule.items() if leader == origin)
+    repaired = set()
+    carriers = set()
+    for log in sorted(directory.glob("wan/*/validator.log")):
+        voter = int(log.parent.name)
+        for row in events(log):
+            if row["block"] != target or row["time"] < cut:
+                continue
+            if row["event"] == "offer-repaired":
+                repaired.add(voter)
+            if row["event"] == "checkpoint-applied":
+                carriers.add(row["related"])
+    if len(carriers) != 1:
+        raise RuntimeError(f"expected exactly one hard carrier of the trailing offer, saw {carriers}")
+    carrier, block_id = carriers.pop()
+    leader = schedule.get(carrier)
+    if leader is None or leader == origin or carrier >= last or leader not in repaired:
+        raise RuntimeError(f"carrier {carrier} did not use repaired offer before voter {origin}'s next slot {last}")
+    return dict(carrier_slot=carrier, carrier_id=block_id, leader=leader, origin_next_slot=last)
+
+
 async def run(args):
     if args.sustain:
         args.load = True
     if args.check_stream and (args.load or args.gap or args.probe_seconds):
         raise ValueError("stream check runs as a standalone smoke")
-    if args.probe_seconds and (args.probe_seconds < 1 or args.load or args.gap or args.stall_ms):
+    if args.probe_seconds and (args.probe_seconds < 1 or args.load or args.gap):
         raise ValueError("use a positive duration for a standalone slot probe")
     if args.offline_voter and not args.restart:
         raise ValueError("--offline-voter requires --restart")
+    observe = args.load or args.probe_seconds
+    if args.restart and (not args.stall_ms or observe):
+        raise ValueError("restart smoke needs a primary cut")
     if args.private_proof and (not args.stall_ms or not args.batch or args.slot_ms != 300 or
             any((args.check_stream, args.gap, args.load, args.probe_seconds, args.restart))):
         raise ValueError("--private-proof requires a 300 ms primary cut with checkpoints and no other smoke mode")
@@ -130,6 +202,12 @@ async def run(args):
         raise ValueError("--race-seal requires --uncoordinated")
     if args.offer_voter is not None and not args.race_seal:
         raise ValueError("--offer-voter requires --race-seal")
+    if args.repair_offers and not args.batch:
+        raise ValueError("--repair-offers requires checkpoints")
+    if args.site_bps < 0 or (args.site_bps and not args.batch):
+        raise ValueError("a shared site budget requires checkpoints and a positive bit rate")
+    if args.transport == "paired" and (args.gap or args.check_stream):
+        raise ValueError("use --drop-pair to test a paired delivery gap")
     controlled = args.private_proof and not args.uncoordinated
     limit_offers = controlled or args.offer_voter is not None
     args.output=args.output.resolve()
@@ -139,9 +217,13 @@ async def run(args):
         args.inventory=HERE/("private.toml" if args.private_proof else "loopback.toml")
         args.native_wan = not args.batch and args.baseline == "wan"
         if args.load or args.probe_seconds:
-            if args.gap or args.stall_ms:raise ValueError("--load uses the normal path")
+            if args.gap:
+                raise ValueError("load tests keep the primary active and do not inject a delivery gap")
             args.load_accounts=16
         setup(args)
+        budget = Path(tmp)/"site-queue"
+        if args.site_bps:
+            budget.write_bytes(bytes(8))
         private_votes = Path(tmp)/"private-votes"
         if args.private_proof:
             private_votes.mkdir()
@@ -149,10 +231,15 @@ async def run(args):
             shutil.copyfile(report, args.output/report.name)
         processes=[]; primary=[]
         lagging=args.directory/"wan/3"
-        if args.restart and not args.stall_ms:raise ValueError("restart smoke needs a primary cut")
         async def launch(node):
             env=os.environ|{"SOLANA_RAYON_THREADS":"2","TOKIO_WORKER_THREADS":"2","RAYON_NUM_THREADS":"2"}
-            if args.gap or args.private_proof:env["AGAVE_STREAM_TRACE"]="1"
+            if (args.gap or args.private_proof or args.repair_offers or args.transport == "paired"
+                    or args.publish_events or (observe and args.stall_ms)):
+                env["AGAVE_STREAM_TRACE"] = "1"
+            if args.site_bps and node.parent.name == "primary":
+                env.update(AGAVE_SITE_QUEUE=str(budget), AGAVE_SITE_BPS=str(args.site_bps))
+            if args.site_bps:
+                env["AGAVE_EGRESS_TRACE"] = "1"
             if args.gap and node==gate.parent:env["AGAVE_STREAM_HOLD"]=str(gate)
             if args.private_proof and node.parent.name == "wan":
                 env["AGAVE_TEST_PRIVATE_VOTES"] = str(private_votes)
@@ -160,6 +247,8 @@ async def run(args):
                     env["AGAVE_TEST_SEAL_LIMIT"] = str(private_votes/"seal-limit")
                 if controlled:
                     env["AGAVE_TEST_STALL_START"] = str(private_votes/"arm-stall")
+                if args.repair_offers and args.offer_voter is not None:
+                    env["AGAVE_TEST_OFFER_REPAIR_START"] = str(private_votes/"release-offer-repair")
                 if int(node.name) >= 2:
                     env["AGAVE_TEST_DELAY_NOTAR"] = "1"
             proc=await asyncio.create_subprocess_exec(sys.executable,HERE/"cluster.py","node",node,env=env)
@@ -232,7 +321,8 @@ async def run(args):
                 cmd.append("--show-blocks")
             if args.probe_seconds:
                 cmd=[sys.executable,HERE/"cluster.py","probe-slots",args.directory/"client","--seconds",str(args.probe_seconds)]
-            if args.stall_ms:cmd.append("--recover")
+            if args.stall_ms and not observe:
+                cmd.append("--recover")
             if args.restart:cmd.append("--restart")
             if args.offline_voter:cmd.append("--wait-after-takeover")
             if args.private_proof:cmd.extend(["--private-votes",private_votes])
@@ -280,6 +370,9 @@ async def run(args):
                         fault_times["primary_stopped"] = time.monotonic_ns()
                         if args.private_proof:
                             proof["wan_before_release"] = await snapshot_private(args.directory,proof)
+                            if args.repair_offers and args.offer_voter is not None:
+                                proof["cut_schedule"] = await cut_schedule(args.directory)
+                                (private_votes/"release-offer-repair").touch(exist_ok=False)
                             (args.output/"private.json").write_text(json.dumps(proof,indent=2)+"\n")
                             if controlled:
                                 (private_votes/"arm-stall").touch(exist_ok=False)
@@ -302,12 +395,17 @@ async def run(args):
                             await p.stdin.drain()
                             p.stdin.close()
             if await p.wait():raise RuntimeError("Agave proof verification failed")
-            if args.stall_ms:
+            if args.stall_ms and not observe:
                 evidence = json.loads((args.directory/"client/handover.json").read_text())
                 evidence["fault_monotonic_ns"] = fault_times
                 evidence["stall_ms"] = args.stall_ms
                 evidence["blocks_per_checkpoint"] = args.batch
                 evidence["primary_cut_signal"] = signal.SIGKILL.name
+                evidence["transport"] = args.transport
+                evidence["site_bps"] = args.site_bps
+                evidence["publish_events"] = args.publish_events
+                evidence["checkpoint_age_ms"] = args.checkpoint_age_ms
+                evidence["seed"] = args.seed
                 evidence["offline_wan_voter"] = 3 if args.offline_voter else None
                 if args.private_proof:
                     evidence["controlled"] = controlled
@@ -322,7 +420,29 @@ async def run(args):
                     for voter, clocks in voter_clocks(args.directory).items():
                         if int(clocks[f"authority-{voter}"][0]) < cut:
                             raise RuntimeError(f"WAN voter {voter} applied takeover before the primary cut")
+                    if args.repair_offers and args.offer_voter is not None:
+                        evidence["offer_repair"] = verify_offer_repair(
+                            args.directory, proof, args.offer_voter, fault_times["cut_unix_ns"])
                 (args.output/"handover.json").write_text(json.dumps(evidence,indent=2)+"\n")
+            if args.transport == "paired":
+                from turbine_smoke import events
+
+                for log in args.directory.glob("wan/*/validator.log"):
+                    rows = events(log)
+                    if int(log.parent.name) == args.drop_pair:
+                        if any(row["event"] == "paired" for row in rows):
+                            raise RuntimeError("the disabled pair delivered an original")
+                        if not any(row["event"] == "repaired" for row in rows):
+                            raise RuntimeError("the disabled pair did not recover an original from a WAN peer")
+                        if args.private_proof:
+                            repaired = {r["block"]: r["time"] for r in rows if r["event"] == "repaired"}
+                            votes = {r["block"]: r["time"] for r in reversed(rows) if r["event"] == "vote"}
+                            if not any(r["event"] == "admitted" and
+                                       repaired.get(r["related"], r["time"] + 1) <= r["time"] <= votes.get(r["block"], 0)
+                                       for r in rows):
+                                raise RuntimeError("no matching protective vote after paired original repair")
+                    elif not any(row["event"] == "paired" for row in rows):
+                        raise RuntimeError(f"WAN voter {log.parent.name} received no paired originals")
             if args.check_stream:
                 from turbine_smoke import confirm_stream
                 confirm_stream(args.output,early)
@@ -343,6 +463,8 @@ async def run(args):
                         if 0 in counts:
                             stalled = [w["start_s"] for w, count in zip(windows, counts) if count == 0]
                             raise RuntimeError(f"{stage} client verified no new block tips in windows starting at {stalled}")
+            if args.stall_ms and observe:
+                verify_active_stall(args.directory, args.output)
             if args.restart:
                 restored=[line.split() for line in (args.output/"client.log").read_text().splitlines() if line.startswith("RESTORED CLIENT ")]
                 if len(restored) != 2:
@@ -384,6 +506,8 @@ async def run(args):
                 (args.output/"voter-clocks.json").write_text(json.dumps(clocks, indent=2)+"\n")
             for path in args.directory.glob("*/*/*.log"):
                 shutil.copy2(path,args.output/f"{path.parent.parent.name}-{path.parent.name}-{path.name}")
+            if args.site_bps:
+                egress_summary(args.output)
 
 
 if __name__=="__main__":
@@ -392,6 +516,7 @@ if __name__=="__main__":
     parser.add_argument("--check-stream",action="store_true")
     parser.add_argument("--probe-seconds",type=int,help="observe slot production via RPC without submitting load")
     parser.add_argument("--slot-ms",type=int,choices=(20,300),default=300)
+    parser.add_argument("--seed",type=int,help="pin development validator identities and the local leader schedule")
     parser.add_argument("--baseline",choices=("lan","wan"),default="wan")
     parser.add_argument("--batch",type=int,default=0)
     parser.add_argument("--stall-ms",type=int,default=0)
@@ -401,6 +526,12 @@ if __name__=="__main__":
                         help="require hard execution receipts in every 10-second window of a 90-second unpaced run")
     parser.add_argument("--restart",action="store_true")
     parser.add_argument("--offline-voter",action="store_true",help="stop WAN voter 3 during both recovery payments")
+    parser.add_argument("--repair-offers",action="store_true",help="allow WAN peers to serve certified checkpoint offers")
+    parser.add_argument("--transport",choices=("turbine","paired"),default="turbine")
+    parser.add_argument("--drop-pair",type=int,help="disable direct originals for this WAN voter and verify peer repair")
+    parser.add_argument("--site-bps",type=int,default=0,help="shared loopback egress cap for original payloads")
+    parser.add_argument("--publish-events",action="store_true",help="publish offers on validated LAN finality events")
+    parser.add_argument("--checkpoint-age-ms",type=int,default=0,help="flush a short checkpoint after this age")
     parser.add_argument("--private-proof",action="store_true",help="verify a client-only native proof before cutting the primary")
     parser.add_argument("--uncoordinated",action="store_true",help="allow all LAN checkpoint offers and observe the natural cutoff race")
     parser.add_argument("--race-seal",action="store_true",help="trigger the cut during a trailing checkpoint offer")

@@ -11300,6 +11300,7 @@ dependencies = [
  "crossbeam-channel",
  "itertools 0.15.0",
  "lazy-lru",
+ "libc",
  "log",
  "lru 0.19.2",
  "rand 0.9.4",

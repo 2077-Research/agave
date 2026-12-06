@@ -2,6 +2,8 @@
 
 Collision on Agave preserved the client-verified checkpoint and verified recovery execution in all 25 coordinated loopback cutoffs. The development-only fixture also exercises a late checkpoint and a premature takeover during warmup. [Private-proof fixture](PRIVATE.md)
 
+The paired delivery and WAN offer repair changes have their own reproduction instructions and measurements. [Paired delivery and checkpoint repair](PORT.md)
+
 The cutoff driver measures two endpoints on the same workstation clock. **Takeover** ends when both clients verify WAN authority. **First execution** ends when both clients independently verify the exact first recovery block and successful execution of its transfer. Both intervals start when the driver initiates the primary cutoff. The WAN validators separately record when they apply the last LAN checkpoint, sign the corresponding stall observation, and apply takeover.
 
 ## Why the original run took 22.54 seconds

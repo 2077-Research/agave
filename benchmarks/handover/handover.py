@@ -51,6 +51,10 @@ def summarize(run, offer_voter=None):
         raise ValueError("the coordinated cutoff did not have the same ready checkpoint at every voter")
     if not cut < fault["primary_stopped"] <= fault["votes_released"] < times["takeover_verified"] < times["first_successor_verified"]:
         raise ValueError("cut, vote release, takeover, and successor clocks are out of order")
+    if "authority_verified" in times and not (
+        cut < times["authority_verified"] <= times["recovery_ready"] <= times["takeover_verified"]
+    ):
+        raise ValueError("client authority and recovery readiness clocks are out of order")
 
     def seconds(stamp, start=cut):
         return round((int(stamp) - start) / 1e9, 6)
@@ -74,7 +78,7 @@ def summarize(run, offer_voter=None):
             recipients.add(index)
         trace = {kind: min((seconds(row["time"], cut_wall) for row in rows
                             if row["event"] == kind and row["block"] == target), default=None)
-                 for kind in ("received", "executed", "offered", "ready")}
+                 for kind in ("received", "executed", "offered", "offer-repaired", "ready", "checkpoint-proposed")}
         voters[index] = dict(trace, checkpoint_applied_s=seconds(min(observations)),
                              authority_applied_s=seconds(authority[0]))
         vote = stamps.get(f"{boundary}-{index}")
@@ -85,10 +89,11 @@ def summarize(run, offer_voter=None):
         raise ValueError(f"expected the trailing offer only at WAN voter {offer_voter}, observed {sorted(recipients)}")
     if trailing:
         trailing = dict(trailing, direct_recipients=sorted(recipients))
-    return dict(takeover_s=seconds(times["takeover_verified"]),
+    stages = {stage + "_s": seconds(times[stage]) for stage in ("authority_verified", "recovery_ready") if stage in times}
+    return dict(**stages, takeover_s=seconds(times["takeover_verified"]),
                 successor_s=seconds(times["first_successor_verified"]),
                 takeover_application_slot=target[0], private=evidence["private_proof"],
-                trailing_offer=trailing, voters=voters)
+                trailing_offer=trailing, offer_repair=evidence.get("offer_repair"), voters=voters)
 
 
 def main():
@@ -99,6 +104,14 @@ def main():
     parser.add_argument("--uncoordinated", action="store_true")
     parser.add_argument("--race-seal", action="store_true")
     parser.add_argument("--offer-voter", type=int, choices=range(5))
+    parser.add_argument("--repair-offers", action="store_true")
+    parser.add_argument("--transport", choices=("turbine", "paired"), default="turbine")
+    parser.add_argument("--drop-pair", type=int)
+    parser.add_argument("--site-bps", type=int, default=0)
+    parser.add_argument("--publish-events", action="store_true")
+    parser.add_argument("--checkpoint-age-ms", type=int, default=0)
+    parser.add_argument("--batch", type=int, default=4)
+    parser.add_argument("--seed", type=int, help="pin development validator identities and the local leader schedule")
     args = parser.parse_args()
     if args.trials < 1 or any(value < 1 for value in args.stall_ms) or len(set(args.stall_ms)) != len(args.stall_ms):
         parser.error("use positive trials and distinct positive stall windows")
@@ -113,19 +126,32 @@ def main():
         with tool.open("rb") as binary:
             hashes[tool.name] = hashlib.file_digest(binary, "sha256").hexdigest()
     results = dict(coordinated=not args.uncoordinated, binary_sha256=hashes, trials=[])
+    if args.seed is not None:
+        results["seed"] = args.seed
     if args.offer_voter is not None:
         results["trailing_offer_voter"] = args.offer_voter
     for count in range(1, args.trials + 1):
         for stall in args.stall_ms:
             name = f"{stall}ms-{count}"
             run = args.output / name
-            cmd = [sys.executable, HERE / "smoke.py", run, "--private-proof", "--batch", "4", "--stall-ms", str(stall)]
+            cmd = [sys.executable, HERE / "smoke.py", run, "--private-proof", "--batch", str(args.batch), "--stall-ms", str(stall)]
             if args.uncoordinated:
                 cmd.append("--uncoordinated")
             if args.race_seal:
                 cmd.append("--race-seal")
             if args.offer_voter is not None:
                 cmd.extend(["--offer-voter", str(args.offer_voter)])
+            if args.repair_offers:
+                cmd.append("--repair-offers")
+            cmd.extend(["--transport", args.transport, "--site-bps", str(args.site_bps)])
+            if args.drop_pair is not None:
+                cmd.extend(["--drop-pair", str(args.drop_pair)])
+            if args.publish_events:
+                cmd.append("--publish-events")
+            if args.checkpoint_age_ms:
+                cmd.extend(["--checkpoint-age-ms", str(args.checkpoint_age_ms)])
+            if args.seed is not None:
+                cmd.extend(["--seed", str(args.seed)])
             with run.with_suffix(".log").open("x") as log:
                 process = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT)
             record = dict(name=name, stall_ms=stall, exit_code=process.returncode)

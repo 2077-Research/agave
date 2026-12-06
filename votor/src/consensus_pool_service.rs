@@ -205,8 +205,12 @@ impl ConsensusPoolService {
             *standstill_timer = Instant::now();
             stats.new_finalized_slot += 1;
 
-            *ctx.highest_finalized.write().unwrap() =
-                consensus_pool.get_highest_finalization_certs();
+            let finalized = consensus_pool.get_highest_finalization_certs();
+            #[cfg(unix)]
+            if let Some(cert) = &finalized {
+                notify_source_finality(cert);
+            }
+            *ctx.highest_finalized.write().unwrap() = finalized;
         }
     }
 
@@ -708,6 +712,25 @@ impl ConsensusPoolService {
             }
             default(wait_timeout) => Ok(()),
         }
+    }
+}
+
+#[cfg(unix)]
+fn notify_source_finality(cert: &ValidatedBlockFinalizationCert) {
+    use std::{os::unix::net::UnixDatagram, path::PathBuf, sync::OnceLock};
+
+    static SENDER: OnceLock<Option<(UnixDatagram, PathBuf)>> = OnceLock::new();
+    let Some((socket, path)) = SENDER.get_or_init(|| {
+        let path = std::env::var_os("AGAVE_CHECKPOINT_EVENTS")?.into();
+        let socket = UnixDatagram::unbound().ok()?;
+        socket.set_nonblocking(true).ok()?;
+        Some((socket, path))
+    }) else {
+        return;
+    };
+    if let Ok(raw) = wincode::serialize(&cert.to_block_final_cert()) {
+        // The rooted ledger supplies catch-up if the sidecar misses an event.
+        let _ = socket.send_to(&raw, path);
     }
 }
 

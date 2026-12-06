@@ -92,7 +92,7 @@ pub struct Original {
     pub data: PrimaryBlock,
 }
 impl Original {
-    fn from_store(store: &Blockstore, id: Block) -> Result<Self> {
+    pub(super) fn from_store(store: &Blockstore, id: Block) -> Result<Self> {
         let (meta, shreds) = store
             .get_complete_block_by_id(id.slot, id.block_id.to_hash())?
             .context("missing complete original")?;
@@ -112,8 +112,9 @@ impl Original {
 fn path(dir: &Path, id: Block) -> PathBuf {
     dir.join(format!("{}-{}", id.slot, id.block_id))
 }
-fn retain(dir: &Path, id: Block, bytes: &[u8]) -> Result<()> {
+pub(super) fn retain(dir: &Path, id: Block, bytes: &[u8]) -> Result<bool> {
     let dest = path(dir, id);
+    let mut added = false;
     if !dest.exists() {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let tmp = dir.join(format!(
@@ -125,33 +126,46 @@ fn retain(dir: &Path, id: Block, bytes: &[u8]) -> Result<()> {
         let result = (|| -> Result<()> {
             f.write_all(bytes)?;
             f.sync_all()?;
-            fs::rename(&tmp, dest)?;
+            match fs::hard_link(&tmp, dest) {
+                Ok(()) => added = true,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error.into()),
+            }
             Ok(())
         })();
-        if result.is_err() {
-            let _ = fs::remove_file(tmp);
-        }
+        let _ = fs::remove_file(tmp);
         result?;
     }
     File::open(dir)?.sync_all()?;
-    Ok(())
+    Ok(added)
 }
 pub fn serve(
     addr: SocketAddr,
+    egress: &'static str,
     mut read: impl FnMut(Block) -> Result<Vec<u8>> + Send + 'static,
 ) -> Result<()> {
     network::serve(addr, move |s| {
         let mut key = [0; 40];
         s.read_exact(&mut key)?;
         let id = wincode::deserialize_exact(&key)?;
-        network::write_frame(s, &read(id).unwrap_or_default())
+        let raw = read(id).unwrap_or_default();
+        network::write_frame(s, &raw)?;
+        if !raw.is_empty() {
+            solana_turbine::block_stream::trace_egress(egress, raw.len() + 4, 0);
+        }
+        Ok(())
     })
 }
 pub fn serve_source(addr: SocketAddr, ledger: &Path, secondary: PathBuf) -> Result<()> {
     let mut store = network::live_ledger(ledger, secondary)?;
-    serve(addr, move |id| {
+    let mut budget = solana_turbine::block_stream::SourceBudget::from_env()?;
+    serve(addr, "lan-original", move |id| {
         store.catch_up_with_primary()?;
-        Ok(wincode::serialize(&Original::from_store(&store, id)?)?)
+        let raw = wincode::serialize(&Original::from_store(&store, id)?)?;
+        if let Some(budget) = &mut budget {
+            budget.limit(raw.len() + 4)?;
+        }
+        Ok(raw)
     })
 }
 pub fn fetch(peer: SocketAddr, id: Block) -> Result<Original> {
@@ -177,17 +191,21 @@ impl Custody {
         fs::create_dir_all(&dir)?;
         File::open(base)?.sync_all()?;
         let store = dir.clone();
-        serve(env::var("AGAVE_SOURCE_LISTEN")?.parse()?, move |id| {
-            Ok(fs::read(path(&store, id))?)
-        })?;
+        serve(
+            env::var("AGAVE_SOURCE_LISTEN")?.parse()?,
+            "wan-original",
+            move |id| Ok(fs::read(path(&store, id))?),
+        )?;
         let peers: Vec<SocketAddr> = env::var("AGAVE_SOURCE_PEERS")?
             .split(',')
             .map(str::parse)
             .collect::<Result<_, _>>()?;
-        let receiver = solana_turbine::block_stream::Receiver::open(
-            Path::new(&env::var("AGAVE_TURBINE_RECEIVE")?),
-            env::var("AGAVE_STREAM_ID")?.parse()?,
-        )?;
+        let turbine = env::var_os("AGAVE_TURBINE_RECEIVE");
+        let paired = env::var("AGAVE_PAIR_LISTEN").ok();
+        ensure!(
+            turbine.is_some() != paired.is_some(),
+            "select one original stream transport"
+        );
         let hold = env::var_os("AGAVE_STREAM_HOLD").map(PathBuf::from);
         // Slot numbers can skip. The injected gap is the second actual block
         // on a candidate chain descending from the registered genesis.
@@ -202,47 +220,64 @@ impl Custody {
         let (arrived, arrivals) = crossbeam_channel::unbounded();
         let streamed = arrived.clone();
         let ledger = std::sync::Arc::new(Blockstore::open(&base.join("stream-ledger"))?);
-        receiver.start(
-            replay.banks(),
-            replay.schedule.clone(),
-            replay.version,
-            ledger.clone(),
-            move |ledger, slot| {
-                let save = || -> Result<()> {
-                    let id = Block {
-                        slot,
-                        block_id: ledger
-                            .get_double_merkle_root(slot, BlockLocation::Original)?
-                            .context("missing complete block ID")?
-                            .into(),
-                    };
-                    if let Some(held) = &withheld
-                        && let Some(parent) = ledger.meta(slot)?.and_then(|m| m.parent_slot)
-                        && parent != anchor.slot
-                        && ledger.meta(parent)?.is_some_and(|m| {
-                            m.parent_slot == Some(anchor.slot)
-                                && m.parent_block_id == anchor.block_id.to_hash()
-                        })
-                    {
-                        if held.lock().unwrap().insert(id) {
-                            trace("withheld", id);
+        if let Some(paired) = paired {
+            super::pair::receive(
+                paired.parse()?,
+                dir.clone(),
+                replay.banks(),
+                replay.version,
+                arrived.clone(),
+                notify.clone(),
+            )?;
+        }
+        if let Some(roster) = turbine {
+            let receiver = solana_turbine::block_stream::Receiver::open(
+                Path::new(&roster),
+                env::var("AGAVE_STREAM_ID")?.parse()?,
+            )?;
+            receiver.start(
+                replay.banks(),
+                replay.schedule.clone(),
+                replay.version,
+                ledger.clone(),
+                move |ledger, slot| {
+                    let save = || -> Result<()> {
+                        let id = Block {
+                            slot,
+                            block_id: ledger
+                                .get_double_merkle_root(slot, BlockLocation::Original)?
+                                .context("missing complete block ID")?
+                                .into(),
+                        };
+                        if let Some(held) = &withheld
+                            && let Some(parent) = ledger.meta(slot)?.and_then(|m| m.parent_slot)
+                            && parent != anchor.slot
+                            && ledger.meta(parent)?.is_some_and(|m| {
+                                m.parent_slot == Some(anchor.slot)
+                                    && m.parent_block_id == anchor.block_id.to_hash()
+                            })
+                        {
+                            if held.lock().unwrap().insert(id) {
+                                trace("withheld", id);
+                            }
+                            return Ok(());
                         }
-                        return Ok(());
+                        if !path(&store, id).exists() {
+                            let bytes = wincode::serialize(&Original::from_store(ledger, id)?)?;
+                            if retain(&store, id, &bytes)? {
+                                trace("received", id);
+                                let _ = streamed.send(id);
+                                let _ = received.try_send(());
+                            }
+                        }
+                        Ok(())
+                    };
+                    if let Err(e) = save() {
+                        log::debug!("source custody: {e:#}")
                     }
-                    if !path(&store, id).exists() {
-                        let bytes = wincode::serialize(&Original::from_store(ledger, id)?)?;
-                        retain(&store, id, &bytes)?;
-                        trace("received", id);
-                        let _ = streamed.send(id);
-                        let _ = received.try_send(());
-                    }
-                    Ok(())
-                };
-                if let Err(e) = save() {
-                    log::debug!("source custody: {e:#}")
-                }
-            },
-        )?;
+                },
+            )?;
+        }
         let store = dir.clone();
         let banks = replay.banks();
         let version = replay.version;
@@ -272,10 +307,11 @@ impl Custody {
                                     == id,
                                 "wrong repair original"
                             );
-                            retain(&store, id, &bytes)?;
-                            trace("repaired", id);
-                            let _ = arrived.send(id);
-                            let _ = repaired.try_send(());
+                            if retain(&store, id, &bytes)? {
+                                trace("repaired", id);
+                                let _ = arrived.send(id);
+                                let _ = repaired.try_send(());
+                            }
                             Ok(())
                         };
                         if attempt().is_ok() {
@@ -318,9 +354,12 @@ pub fn trace(event: &str, id: Block) {
 pub fn trace_pair(event: &str, id: Block, related: Block) {
     trace_event(event, id, Some(related))
 }
-fn trace_event(event: &str, id: Block, related: Option<Block>) {
+pub(super) fn trace_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *ENABLED.get_or_init(|| std::env::var_os("AGAVE_STREAM_TRACE").is_some()) {
+    *ENABLED.get_or_init(|| std::env::var_os("AGAVE_STREAM_TRACE").is_some())
+}
+fn trace_event(event: &str, id: Block, related: Option<Block>) {
+    if trace_enabled() {
         let other = related
             .map(|b| format!(" {} {}", b.slot, b.block_id))
             .unwrap_or_default();
