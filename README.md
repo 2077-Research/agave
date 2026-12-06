@@ -10,6 +10,10 @@
 [![Release status](https://github.com/anza-xyz/agave/actions/workflows/release.yml/badge.svg)](https://github.com/anza-xyz/agave/actions/workflows/release.yml)
 [![codecov](https://codecov.io/gh/anza-xyz/agave/branch/master/graph/badge.svg)](https://codecov.io/gh/anza-xyz/agave)
 
+# WAN vs. LAN performance
+
+We tested four Agave validators with one unpaced transfer client at five slot targets. At 100 ms, peak observed LAN throughput was 48,574 finalized transfers/s. The paired WAN run reached 10,148 finalized transfers/s. [Results and benchmark commands](benchmarks/wan-vs-lan/README.md)
+
 # Building
 
 ## **1. Install rustc, cargo and rustfmt.**

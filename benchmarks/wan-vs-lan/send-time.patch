@@ -1,0 +1,29 @@
+diff --git a/transaction-bench/src/backpressured_broadcaster.rs b/transaction-bench/src/backpressured_broadcaster.rs
+index b1535e8..bdb293b 100644
+--- a/transaction-bench/src/backpressured_broadcaster.rs
++++ b/transaction-bench/src/backpressured_broadcaster.rs
+@@ -38,6 +38,12 @@ impl WorkersBroadcaster for BackpressuredBroadcaster {
+         leaders: &[SocketAddr],
+         transaction: WireTransaction,
+     ) -> Result<(), ConnectionWorkersSchedulerError> {
++        // Sample the first dispatch attempt for approximately one in 1024 signed transfers.
++        if transaction.len() >= 65 && transaction[0] == 1 && transaction[1] == 0 && transaction[2] & 3 == 0 {
++            let sent = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
++            let signature = solana_signature::Signature::try_from(&transaction[1..65]).unwrap();
++            eprintln!("BENCH_SAMPLE {} {signature}", sent.as_nanos());
++        }
+         // this part is taken from NonblockingBroadcaster with modification of
+         // counting successful try_send.
+         let mut num_delivered: usize = 0;
+diff --git a/transaction-bench/src/generator/transaction_generator.rs b/transaction-bench/src/generator/transaction_generator.rs
+index 2af615e..b9516d1 100644
+--- a/transaction-bench/src/generator/transaction_generator.rs
++++ b/transaction-bench/src/generator/transaction_generator.rs
+@@ -141,6 +141,7 @@ impl TransactionGenerator {
+         let num_senders = self.transactions_senders.len();
+         let mut sender_index: usize = 0;
+         let start = Instant::now();
++        eprintln!("BENCH_START {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
+         let mut next_batch_at = self.target_tps.map(|_| start);
+         let mut txs_scheduled: u64 = 0;
+         let run_deadline = self.run_duration.map(|duration| start + duration);

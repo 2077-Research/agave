@@ -1,0 +1,32 @@
+{
+  "stock_binaries": {
+    "agave-validator": "f2c0edb5bfd0f0b333d1c8135155cb3deee784474a2606e878bdc3ec7ec19a38",
+    "solana-keygen": "98777021607c802ddff45288813e6b17b1c93ed987e282f7f2f816212edddfbe",
+    "solana-genesis": "146aa271908c6379e0a57e6a0a5c2e6020a96bac849318419c22fcf2428c5435"
+  },
+  "slot_targets_ms": [
+    200,
+    100,
+    50,
+    20,
+    10
+  ],
+  "ticks_per_slot": 16,
+  "creation_time": "2026-12-05T14:01:17+00:00",
+  "sha256": {
+    "agave-validator": "f2c0edb5bfd0f0b333d1c8135155cb3deee784474a2606e878bdc3ec7ec19a38",
+    "solana-transaction-bench": "bdb07e151861f8005fd8c6af90f92038d05fa62c4f6300a2628246fe0279d544",
+    "stock-bundle": "5cd62299077ff38729922e085523e3bc4af038f8aaa972333189b9de50a7dea3",
+    "timing_adjusted_agave": "ed85781ef94e40b4f5614f300934a7fb8a282182566de38d7013d717d85bc902"
+  },
+  "agave_commit": "1e809a7adad6b413f70c3e2171ab7a89b4fa9e87",
+  "transaction_bench_commit": "517f005b558b272424c54e5b28cefa1601fb7990",
+  "client_observation_patch": "../send-time.patch",
+  "timing_patch": "../short-slots.patch",
+  "timing_patch_sha256": "57adb84b412acc8163c219423b645083be8205c1359cc4b8dfe381b35d1bae32",
+  "client_timestamp_patch_sha256": "26d6f9d7852ac4907aa837421ba359ad5fe30d97545b9f175c10edc5744519f0",
+  "observer_sha256": {
+    "packaged": "ab1319f074127ba75501f322a2729d20179bf8aff612ca5a676bf282e481470b",
+    "with_post_window_history_retry": "c2335d9506aea2becf0b6d18238f04e651414065af6ed24b4430bebe139cb713"
+  }
+}
