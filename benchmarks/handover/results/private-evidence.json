@@ -1,0 +1,260 @@
+{
+  "engine_base": "5a9b83fa442785b8af1f7f4280cabd2ad43fa5d8",
+  "topology": "loopback",
+  "primary_weights": [
+    1,
+    1,
+    1,
+    1
+  ],
+  "wan_weights": [
+    3,
+    2,
+    1,
+    1,
+    1
+  ],
+  "blocks_per_checkpoint": 4,
+  "stall_ms": 12000,
+  "primary_cut_signal": "SIGKILL",
+  "repeat_binary_sha256": {
+    "checkpoint-host": "baa90c870debad1d15da2b15eba0fd99a96b331b536cb9a6e9e6596179b7603e",
+    "agave-validator": "b2a0ae84e35d5df128e85f10253c746b608dbc3b74a6b5f8c4b655b241790bf5"
+  },
+  "runs": [
+    {
+      "trial": "first",
+      "private": {
+        "native_slot": 14,
+        "native_id": "BgntLrjnPnR1GxE4dLXAjiTKR5v4mA1Bk4KdEv97w2J2",
+        "application_slot": 23,
+        "application_id": "7KVr7rV6KpaUSJtFkppn2VYC9KGU59gJaY6MxFETCvDs",
+        "funding_slot": 23,
+        "signature": "3jepJFB9YctQTbYQF2ccU5f3uWTsTK7gNKQ5Cm2XDVFqq7qJK3u6XqTgeBpUSsPpsLDe3vSeuGsbgkuhkPhJaZ2U",
+        "file": "0-12VBpA1ibtsFozxRwiaJ3ZXE1guYoNcKBnfjvuNeAZ3F",
+        "funding_recipient": "DDo8sfp3VJMQockroZjC2RgbjNZmFCdmTxibYvdzN5Aa",
+        "wan_before_cut": {
+          "0": {
+            "native_slot": 11,
+            "application_slot": 19,
+            "application_id": "3Gt3nGo1wEU7X1D8C9HQZCsyeUByKXNro5Rgg9XRVYRW",
+            "rpc_finalized_slot": 11
+          },
+          "1": {
+            "native_slot": 11,
+            "application_slot": 19,
+            "application_id": "3Gt3nGo1wEU7X1D8C9HQZCsyeUByKXNro5Rgg9XRVYRW",
+            "rpc_finalized_slot": 11
+          },
+          "2": {
+            "native_slot": 11,
+            "application_slot": 19,
+            "application_id": "3Gt3nGo1wEU7X1D8C9HQZCsyeUByKXNro5Rgg9XRVYRW",
+            "rpc_finalized_slot": 11
+          },
+          "3": {
+            "native_slot": 11,
+            "application_slot": 19,
+            "application_id": "3Gt3nGo1wEU7X1D8C9HQZCsyeUByKXNro5Rgg9XRVYRW",
+            "rpc_finalized_slot": 11
+          },
+          "4": {
+            "native_slot": 11,
+            "application_slot": 19,
+            "application_id": "3Gt3nGo1wEU7X1D8C9HQZCsyeUByKXNro5Rgg9XRVYRW",
+            "rpc_finalized_slot": 11
+          }
+        },
+        "wan_before_release": {
+          "0": {
+            "native_slot": 11,
+            "application_slot": 19,
+            "application_id": "3Gt3nGo1wEU7X1D8C9HQZCsyeUByKXNro5Rgg9XRVYRW",
+            "rpc_finalized_slot": 11
+          },
+          "1": {
+            "native_slot": 11,
+            "application_slot": 19,
+            "application_id": "3Gt3nGo1wEU7X1D8C9HQZCsyeUByKXNro5Rgg9XRVYRW",
+            "rpc_finalized_slot": 11
+          },
+          "2": {
+            "native_slot": 11,
+            "application_slot": 19,
+            "application_id": "3Gt3nGo1wEU7X1D8C9HQZCsyeUByKXNro5Rgg9XRVYRW",
+            "rpc_finalized_slot": 11
+          },
+          "3": {
+            "native_slot": 11,
+            "application_slot": 19,
+            "application_id": "3Gt3nGo1wEU7X1D8C9HQZCsyeUByKXNro5Rgg9XRVYRW",
+            "rpc_finalized_slot": 11
+          },
+          "4": {
+            "native_slot": 11,
+            "application_slot": 19,
+            "application_id": "3Gt3nGo1wEU7X1D8C9HQZCsyeUByKXNro5Rgg9XRVYRW",
+            "rpc_finalized_slot": 11
+          }
+        }
+      },
+      "takeover": {
+        "slot": 27,
+        "block_id": "8KELMUVZUk5JfmwhLtDKmWw7AMtxMNE9FNCwarDNhZtc",
+        "recent_blockhash": "8WDS25YuauZqKajnjjiktDWKnUo7Y6USh5WAmpRVr5cw"
+      },
+      "successor": {
+        "slot": 28,
+        "block_id": "6UcXD6fNfnSUyvDWyeR6u76EHRcpjuZUzSEc995WVbme",
+        "recent_blockhash": "5ZgmCyR9xYjJA9xi8Gks53Z2vWw3PgXhVZ6kFG2CHVz9",
+        "parent_block_id": "8KELMUVZUk5JfmwhLtDKmWw7AMtxMNE9FNCwarDNhZtc",
+        "signature": "65Z9ZVRKjrw32HgLPqcDH5UBJXKwy3pyQPmcottQJrHPLSNSPw384JBWVJmQTNPnMcb463oRcEjHVSQHsxXtfYY6"
+      },
+      "wan_after_recovery": {
+        "0": {
+          "native_slot": 97,
+          "application_slot": 28,
+          "application_id": "6UcXD6fNfnSUyvDWyeR6u76EHRcpjuZUzSEc995WVbme"
+        },
+        "1": {
+          "native_slot": 97,
+          "application_slot": 28,
+          "application_id": "6UcXD6fNfnSUyvDWyeR6u76EHRcpjuZUzSEc995WVbme"
+        },
+        "2": {
+          "native_slot": 97,
+          "application_slot": 28,
+          "application_id": "6UcXD6fNfnSUyvDWyeR6u76EHRcpjuZUzSEc995WVbme"
+        },
+        "3": {
+          "native_slot": 97,
+          "application_slot": 28,
+          "application_id": "6UcXD6fNfnSUyvDWyeR6u76EHRcpjuZUzSEc995WVbme"
+        },
+        "4": {
+          "native_slot": 97,
+          "application_slot": 28,
+          "application_id": "6UcXD6fNfnSUyvDWyeR6u76EHRcpjuZUzSEc995WVbme"
+        }
+      },
+      "proof_sha256": "e3bb1f77475fb7155873fc20c68667e9c23f981dfec13979c491d382cb50084f"
+    },
+    {
+      "trial": "repeat",
+      "private": {
+        "native_slot": 12,
+        "native_id": "EoSAqaymTUPWTtkLu496Ayo2KWXJk6CRtLJhR1jd3QYj",
+        "application_slot": 19,
+        "application_id": "95Gfi4cUwc7DkHcP9Ui3esr1YARpGwwf2TZAxLVxH8mj",
+        "funding_slot": 19,
+        "signature": "2c3dcWevgLyu8WoFNLkwJd8XD4vshQhgBHxwi9vc6SCdV8X7HobVh7e248g2vtxUqSiESBdebo42iG66ab83NjwT",
+        "file": "0-kHYDabpqLhGV5gaWcpHJn3kACBS2P8yJ4xp7jtpYBdz",
+        "funding_recipient": "8Y3DPMADHCFWHHLBdW8q8rB7oJJgjAUKMpN3nrMzUUcv",
+        "wan_before_cut": {
+          "0": {
+            "native_slot": 9,
+            "application_slot": 15,
+            "application_id": "DVLPqHuJ3d8pomgUkkDNmQM9zYVsLpLxLCeecnkC4JKz",
+            "rpc_finalized_slot": 9
+          },
+          "1": {
+            "native_slot": 9,
+            "application_slot": 15,
+            "application_id": "DVLPqHuJ3d8pomgUkkDNmQM9zYVsLpLxLCeecnkC4JKz",
+            "rpc_finalized_slot": 9
+          },
+          "2": {
+            "native_slot": 9,
+            "application_slot": 15,
+            "application_id": "DVLPqHuJ3d8pomgUkkDNmQM9zYVsLpLxLCeecnkC4JKz",
+            "rpc_finalized_slot": 9
+          },
+          "3": {
+            "native_slot": 9,
+            "application_slot": 15,
+            "application_id": "DVLPqHuJ3d8pomgUkkDNmQM9zYVsLpLxLCeecnkC4JKz",
+            "rpc_finalized_slot": 9
+          },
+          "4": {
+            "native_slot": 9,
+            "application_slot": 15,
+            "application_id": "DVLPqHuJ3d8pomgUkkDNmQM9zYVsLpLxLCeecnkC4JKz",
+            "rpc_finalized_slot": 9
+          }
+        },
+        "wan_before_release": {
+          "0": {
+            "native_slot": 9,
+            "application_slot": 15,
+            "application_id": "DVLPqHuJ3d8pomgUkkDNmQM9zYVsLpLxLCeecnkC4JKz",
+            "rpc_finalized_slot": 9
+          },
+          "1": {
+            "native_slot": 9,
+            "application_slot": 15,
+            "application_id": "DVLPqHuJ3d8pomgUkkDNmQM9zYVsLpLxLCeecnkC4JKz",
+            "rpc_finalized_slot": 9
+          },
+          "2": {
+            "native_slot": 9,
+            "application_slot": 15,
+            "application_id": "DVLPqHuJ3d8pomgUkkDNmQM9zYVsLpLxLCeecnkC4JKz",
+            "rpc_finalized_slot": 9
+          },
+          "3": {
+            "native_slot": 9,
+            "application_slot": 15,
+            "application_id": "DVLPqHuJ3d8pomgUkkDNmQM9zYVsLpLxLCeecnkC4JKz",
+            "rpc_finalized_slot": 9
+          },
+          "4": {
+            "native_slot": 9,
+            "application_slot": 15,
+            "application_id": "DVLPqHuJ3d8pomgUkkDNmQM9zYVsLpLxLCeecnkC4JKz",
+            "rpc_finalized_slot": 9
+          }
+        }
+      },
+      "takeover": {
+        "slot": 23,
+        "block_id": "9rxWJ2pRj6Cm2y93APcyQqF9xrx5EVy8HVSmREcnz6Uc",
+        "recent_blockhash": "Cgtbz9VC1amdsGMLdCtnXv8Z2QxdWpsrm785ALqu7Jb5"
+      },
+      "successor": {
+        "slot": 24,
+        "block_id": "GgZ6tMYBAJBh8ACoCGnkzo1QticfZb5LmWVtY49pF1Sr",
+        "recent_blockhash": "5tx4AkhP7zqaqeLhxhj3sGg66m3CgXqWb7xDofuh3c6m",
+        "parent_block_id": "9rxWJ2pRj6Cm2y93APcyQqF9xrx5EVy8HVSmREcnz6Uc",
+        "signature": "4tXucsn6fqDZYv4HKewqCKF76YvgQwm8aGxHhiA8GoW8nEHRSZ2HhzcKSn4eERGqV4jzF9tgoJrjyHLmQWjnpQ88"
+      },
+      "wan_after_recovery": {
+        "0": {
+          "native_slot": 63,
+          "application_slot": 24,
+          "application_id": "GgZ6tMYBAJBh8ACoCGnkzo1QticfZb5LmWVtY49pF1Sr"
+        },
+        "1": {
+          "native_slot": 63,
+          "application_slot": 24,
+          "application_id": "GgZ6tMYBAJBh8ACoCGnkzo1QticfZb5LmWVtY49pF1Sr"
+        },
+        "2": {
+          "native_slot": 63,
+          "application_slot": 24,
+          "application_id": "GgZ6tMYBAJBh8ACoCGnkzo1QticfZb5LmWVtY49pF1Sr"
+        },
+        "3": {
+          "native_slot": 63,
+          "application_slot": 24,
+          "application_id": "GgZ6tMYBAJBh8ACoCGnkzo1QticfZb5LmWVtY49pF1Sr"
+        },
+        "4": {
+          "native_slot": 63,
+          "application_slot": 24,
+          "application_id": "GgZ6tMYBAJBh8ACoCGnkzo1QticfZb5LmWVtY49pF1Sr"
+        }
+      },
+      "proof_sha256": "9730501d474a4e5c6465bb0177509886857d8c1ae525d4ba6959fd52093c26b3"
+    }
+  ]
+}

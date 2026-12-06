@@ -1,0 +1,19 @@
+--- a/core/src/block_creation_loop.rs
++++ b/core/src/block_creation_loop.rs
+@@ -468,6 +468,13 @@
+ fn block_timeout(bank: &Bank, slot: Slot) -> Duration {
+-    Duration::from_nanos_u128(bank.ns_per_slot_at_slot(slot))
++    let slot_duration = Duration::from_nanos_u128(bank.ns_per_slot_at_slot(slot));
++    let reserve = TIME_TO_COMPLETE_BLOCK_BROADCAST + BLOCK_PRODUCTION_BUFFER;
++    // The 20 ms experiment keeps the same reserve fraction as the 300 ms control.
++    let reserve = if slot_duration == Duration::from_millis(20) {
++        reserve / 15
++    } else {
++        reserve
++    };
++    slot_duration
+         .saturating_mul((leader_slot_index(slot) as u32).saturating_add(1))
+-        .saturating_sub(TIME_TO_COMPLETE_BLOCK_BROADCAST)
+-        .saturating_sub(BLOCK_PRODUCTION_BUFFER)
++        .saturating_sub(reserve)
+ }

@@ -1,0 +1,1957 @@
+{
+  "coordinated": true,
+  "binary_sha256": {
+    "checkpoint-host": "4f2e92884c31316c22f72fb6b52a649420eb2be4faaa03d6c669e2c2e924baa1",
+    "agave-validator": "98d667ee50f628e428d36306fe315a65091579d257d611ee32399c4139d917d0"
+  },
+  "trials": [
+    {
+      "name": "12000ms-1",
+      "stall_ms": 12000,
+      "exit_code": 0,
+      "takeover_s": 13.055523,
+      "successor_s": 13.561649,
+      "takeover_application_slot": 11,
+      "private": {
+        "native_slot": 32,
+        "native_id": "CuQ4v4MbwRrRc6CH1DCBeWbLmHBwNunNqZNBvcWAQvWh",
+        "application_slot": 11,
+        "application_id": "GaL2v7n7DmgJuJJ9T3uTtp2DRiThFLT6fFvXxnvqvNLE",
+        "funding_slot": 11,
+        "signature": "42QpVk9ay2YiRU2gg7ZsfNHq1v8xTv2ujR8asW4tpZWxQkSpM1DUoKtpefacSzA5cGBEBp5SA7w6Dhd7dRM6K6Co",
+        "file": "0-BWs8WpTsnMcXZPe8zNNi6xaLUcv7CQrM6iz64ANQzzUt",
+        "funding_recipient": "QQKDpdXN7ynwz4B2MnAJq7roxup9W9AHvZCWZRLWmKf"
+      },
+      "voters": {
+        "0": {
+          "received": -1.742358,
+          "executed": -1.736393,
+          "offered": -1.299536,
+          "ready": -1.29824,
+          "checkpoint_applied_s": 0.346826,
+          "authority_applied_s": 12.602499,
+          "stall_signed_s": 12.364914,
+          "stall_elapsed_s": 12.018103
+        },
+        "1": {
+          "received": -1.742354,
+          "executed": -1.736953,
+          "offered": -1.304455,
+          "ready": -1.303253,
+          "checkpoint_applied_s": 0.351727,
+          "authority_applied_s": 12.585627,
+          "stall_signed_s": 12.375081,
+          "stall_elapsed_s": 12.023362
+        },
+        "2": {
+          "received": -1.742357,
+          "executed": -1.737011,
+          "offered": -1.299612,
+          "ready": -1.297695,
+          "checkpoint_applied_s": 0.351733,
+          "authority_applied_s": 12.590611,
+          "stall_signed_s": 12.370014,
+          "stall_elapsed_s": 12.018292
+        },
+        "3": {
+          "received": -1.73744,
+          "executed": -1.72982,
+          "offered": -1.329075,
+          "ready": -1.327848,
+          "checkpoint_applied_s": 0.351723,
+          "authority_applied_s": 12.590534,
+          "stall_signed_s": 12.370012,
+          "stall_elapsed_s": 12.018297
+        },
+        "4": {
+          "received": -1.742355,
+          "executed": -1.73729,
+          "offered": -1.326697,
+          "ready": -1.325475,
+          "checkpoint_applied_s": 0.351731,
+          "authority_applied_s": 12.590612,
+          "stall_signed_s": 12.370011,
+          "stall_elapsed_s": 12.018288
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796533844506497617,
+        "4": 1796533844508870619,
+        "0": 1796533844536105616,
+        "2": 1796533844536650772,
+        "1": 1796533844531093174
+      }
+    },
+    {
+      "name": "8000ms-1",
+      "stall_ms": 8000,
+      "exit_code": 0,
+      "takeover_s": 9.083496,
+      "successor_s": 9.685564,
+      "takeover_application_slot": 19,
+      "private": {
+        "native_slot": 12,
+        "native_id": "HgVG8cAKQ2zheozmwefk8MtC7vTFYqXiqoB8FvYJPyUk",
+        "application_slot": 19,
+        "application_id": "3zk47rhw8nxjkyaFXuB7eYruwe5FZdqG42vsDqzqoAVK",
+        "funding_slot": 19,
+        "signature": "LnD61KXCYSHJj3b5Xe79FBxeS6w3PwKPYvmKDekUm4efvhEBxfPLpxkg8oh8KRzSyqJDy4H1U1xtjS7RYZPNCmP",
+        "file": "0-EBq8QvEMH7aiXqPNZsuSxuSczbziSYiGkexe33vmfCW4",
+        "funding_recipient": "3E4Y9YJfUS1RabPdg34mSLKhggkdBzG1ogvg8cbBMppr"
+      },
+      "voters": {
+        "0": {
+          "received": -1.463441,
+          "executed": -1.45814,
+          "offered": -1.032349,
+          "ready": -1.031012,
+          "checkpoint_applied_s": 0.381815,
+          "authority_applied_s": 8.691252,
+          "stall_signed_s": 8.402915,
+          "stall_elapsed_s": 8.021112
+        },
+        "1": {
+          "received": -1.463437,
+          "executed": -1.458394,
+          "offered": -1.135957,
+          "ready": -1.134779,
+          "checkpoint_applied_s": 0.432109,
+          "authority_applied_s": 8.691265,
+          "stall_signed_s": 8.446529,
+          "stall_elapsed_s": 8.014428
+        },
+        "2": {
+          "received": -1.463442,
+          "executed": -1.459298,
+          "offered": -1.151228,
+          "ready": -1.150008,
+          "checkpoint_applied_s": 0.37683,
+          "authority_applied_s": 8.691251,
+          "stall_signed_s": 8.392918,
+          "stall_elapsed_s": 8.016097
+        },
+        "3": {
+          "received": -1.468369,
+          "executed": -1.461051,
+          "offered": -1.057043,
+          "ready": -1.055831,
+          "checkpoint_applied_s": 0.381731,
+          "authority_applied_s": 8.939328,
+          "stall_signed_s": 8.397926,
+          "stall_elapsed_s": 8.016216
+        },
+        "4": {
+          "received": -1.463442,
+          "executed": -1.45689,
+          "offered": -1.057476,
+          "ready": -1.054308,
+          "checkpoint_applied_s": 0.381857,
+          "authority_applied_s": 8.686428,
+          "stall_signed_s": 8.397921,
+          "stall_elapsed_s": 8.016074
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796533878939650751,
+        "4": 1796533878941173878,
+        "0": 1796533878964469541,
+        "2": 1796533878845473993,
+        "1": 1796533878860703268
+      }
+    },
+    {
+      "name": "4000ms-1",
+      "stall_ms": 4000,
+      "exit_code": 0,
+      "takeover_s": 5.116589,
+      "successor_s": 5.681886,
+      "takeover_application_slot": 23,
+      "private": {
+        "native_slot": 14,
+        "native_id": "9HDognrQrTNcCStJLcCEkUDVgcVERkv9iwx9HM2Akrqa",
+        "application_slot": 23,
+        "application_id": "AR3Wd5znRV1Fkq4gZDBo7ViLRC9936hQHe9JAKjbHSU",
+        "funding_slot": 23,
+        "signature": "5Fj52R4Qz4fHWnGtMctQwAX1ZAiPqXVwgojvaW6Mr7qboH1R7oGYAK766sLhKUG68gW5h1iMkZom1pvz4NW6Uibo",
+        "file": "0-8iAMhFrkBHJGJc6kUc4mN67Q2XZeL4p1QNVshosP61wc",
+        "funding_recipient": "711ahDMV93gbXbPMKtnM6rX2gxFpQ1BQj5KQgXweya3E"
+      },
+      "voters": {
+        "0": {
+          "received": -1.593757,
+          "executed": -1.589511,
+          "offered": -1.144841,
+          "ready": -1.143693,
+          "checkpoint_applied_s": 0.352716,
+          "authority_applied_s": 4.607608,
+          "stall_signed_s": 4.372162,
+          "stall_elapsed_s": 4.019452
+        },
+        "1": {
+          "received": -1.593757,
+          "executed": -1.589575,
+          "offered": -1.212906,
+          "ready": -1.209603,
+          "checkpoint_applied_s": 0.459066,
+          "authority_applied_s": 4.678693,
+          "stall_signed_s": 4.470336,
+          "stall_elapsed_s": 4.011287
+        },
+        "2": {
+          "received": -1.598615,
+          "executed": -1.593025,
+          "offered": -1.195452,
+          "ready": -1.194109,
+          "checkpoint_applied_s": 0.347773,
+          "authority_applied_s": 4.602733,
+          "stall_signed_s": 4.367339,
+          "stall_elapsed_s": 4.019574
+        },
+        "3": {
+          "received": -1.593752,
+          "executed": -1.589914,
+          "offered": -1.20178,
+          "ready": -1.200623,
+          "checkpoint_applied_s": 0.352671,
+          "authority_applied_s": 4.607619,
+          "stall_signed_s": 4.372161,
+          "stall_elapsed_s": 4.019506
+        },
+        "4": {
+          "received": -1.593753,
+          "executed": -1.589468,
+          "offered": -1.168976,
+          "ready": -1.16573,
+          "checkpoint_applied_s": 0.352768,
+          "authority_applied_s": 4.607619,
+          "stall_signed_s": 4.372162,
+          "stall_elapsed_s": 4.019401
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796533910263917247,
+        "4": 1796533910298809828,
+        "0": 1796533910320846787,
+        "2": 1796533910270430936,
+        "1": 1796533910254936441
+      }
+    },
+    {
+      "name": "2000ms-1",
+      "stall_ms": 2000,
+      "exit_code": 0,
+      "takeover_s": 3.001321,
+      "successor_s": 3.589018,
+      "takeover_application_slot": 11,
+      "private": {
+        "native_slot": 31,
+        "native_id": "CCWMPHL9sGNw6CkB8S61eiKjMdNXq6Nwk81ez95q5kXh",
+        "application_slot": 11,
+        "application_id": "CYCwFVWTQuWvtNkFwxGdUHV5jSW2fMd2PriqY1KXxjW4",
+        "funding_slot": 10,
+        "signature": "U34akP6t5bY9g4nJhfSdg6KzYbJWS63KrrKHWEDNLShQ4WPBYbTved2b7Gb58Jgrv7o16AC41zsihnU9UpDVbTN",
+        "file": "0-534NR24b5wFRzQsbHwnb5fsuNXDRcokBkZ83L6DLRKtT",
+        "funding_recipient": "6W3Cwm6XWAySCKV5ojmXKKAEPqjTi1Yt7BRHzZZ2tAXy"
+      },
+      "voters": {
+        "0": {
+          "received": -1.432108,
+          "executed": -1.427513,
+          "offered": -1.111855,
+          "ready": -1.110615,
+          "checkpoint_applied_s": 0.424524,
+          "authority_applied_s": 2.628499,
+          "stall_signed_s": 2.435321,
+          "stall_elapsed_s": 2.010808
+        },
+        "1": {
+          "received": -1.432107,
+          "executed": -1.423133,
+          "offered": -1.107818,
+          "ready": -1.106569,
+          "checkpoint_applied_s": 0.44438,
+          "authority_applied_s": 2.646664,
+          "stall_signed_s": 2.46081,
+          "stall_elapsed_s": 2.016439
+        },
+        "2": {
+          "received": -1.432102,
+          "executed": -1.426454,
+          "offered": -1.067472,
+          "ready": -1.066328,
+          "checkpoint_applied_s": 0.429431,
+          "authority_applied_s": 2.633456,
+          "stall_signed_s": 2.445552,
+          "stall_elapsed_s": 2.01613
+        },
+        "3": {
+          "received": -1.437072,
+          "executed": -1.432712,
+          "offered": -1.167871,
+          "ready": -1.16496,
+          "checkpoint_applied_s": 0.429436,
+          "authority_applied_s": 2.633335,
+          "stall_signed_s": 2.445552,
+          "stall_elapsed_s": 2.016124
+        },
+        "4": {
+          "received": -1.432109,
+          "executed": -1.427889,
+          "offered": -1.167932,
+          "ready": -1.166733,
+          "checkpoint_applied_s": 0.429438,
+          "authority_applied_s": 2.633362,
+          "stall_signed_s": 2.445552,
+          "stall_elapsed_s": 2.016126
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796533934182563943,
+        "4": 1796533934180790711,
+        "0": 1796533934236908193,
+        "2": 1796533934281195909,
+        "1": 1796533934240954491
+      }
+    },
+    {
+      "name": "1000ms-1",
+      "stall_ms": 1000,
+      "exit_code": 0,
+      "takeover_s": 2.032348,
+      "successor_s": 2.78564,
+      "takeover_application_slot": 19,
+      "private": {
+        "native_slot": 12,
+        "native_id": "HanR8s9jUmutK9cuhUuiqFjyQHkAzgdyMj6RHYV42bJP",
+        "application_slot": 19,
+        "application_id": "22iVAxn9wYPeC5iH2s588ZMPKQbF3HbABTBF2QZw2uC1",
+        "funding_slot": 19,
+        "signature": "34DSW3bnPmX2vpTY48FvNyopsmGuZxetLXmpE2bzpkVHsbnvpamJpsbL6LfWJ7NFWXhLdVgEtaGPMzqz1jSbNLkL",
+        "file": "0-9Dn6u2PkWBvXsrbXA4YmXrosgfQ8CincjrhFCYaUmexg",
+        "funding_recipient": "9uBNKFwrzKru57FCtMANQftUwt88mqJW2wZiGDWXDsnz"
+      },
+      "voters": {
+        "0": {
+          "received": -1.4939,
+          "executed": -1.487434,
+          "offered": -1.119245,
+          "ready": -1.118106,
+          "checkpoint_applied_s": 0.343327,
+          "authority_applied_s": 1.682319,
+          "stall_signed_s": 1.361755,
+          "stall_elapsed_s": 1.018438
+        },
+        "1": {
+          "received": -1.493555,
+          "executed": -1.487629,
+          "offered": -1.149773,
+          "ready": -1.148638,
+          "checkpoint_applied_s": 0.348148,
+          "authority_applied_s": 1.616446,
+          "stall_signed_s": 1.366562,
+          "stall_elapsed_s": 1.018421
+        },
+        "2": {
+          "received": -1.488463,
+          "executed": -1.483433,
+          "offered": -1.156577,
+          "ready": -1.153301,
+          "checkpoint_applied_s": 0.34815,
+          "authority_applied_s": 1.616452,
+          "stall_signed_s": 1.366567,
+          "stall_elapsed_s": 1.018426
+        },
+        "3": {
+          "received": -1.493897,
+          "executed": -1.488813,
+          "offered": -1.159074,
+          "ready": -1.157368,
+          "checkpoint_applied_s": 0.348145,
+          "authority_applied_s": 1.616447,
+          "stall_signed_s": 1.366566,
+          "stall_elapsed_s": 1.018429
+        },
+        "4": {
+          "received": -1.493058,
+          "executed": -1.488181,
+          "offered": -1.159065,
+          "ready": -1.15783,
+          "checkpoint_applied_s": 0.348149,
+          "authority_applied_s": 1.611554,
+          "stall_signed_s": 1.36656,
+          "stall_elapsed_s": 1.018418
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796533958416558831,
+        "4": 1796533958416097112,
+        "0": 1796533958455821234,
+        "2": 1796533958420626185,
+        "1": 1796533958425288942
+      }
+    },
+    {
+      "name": "12000ms-2",
+      "stall_ms": 12000,
+      "exit_code": 0,
+      "takeover_s": 13.270125,
+      "successor_s": 13.779039,
+      "takeover_application_slot": 19,
+      "private": {
+        "native_slot": 12,
+        "native_id": "BeYFUCNiv7j1sjS4f1yfq1WFpNusmAxxAL9Wxj6yMhsP",
+        "application_slot": 19,
+        "application_id": "AM2XxXP5hnCxn6qJazMvk7U4Nkwrk1hRXyFLaSgWp9Hj",
+        "funding_slot": 19,
+        "signature": "BebnWrke7rLSS2RqMvK21fTt2neY71dC9ViCFe1F3Hr2sRAKN9SP61B98XXXnW6LZvkJM3ZQeRX84r3MkXZ1nvk",
+        "file": "0-9i4gfQbeTHuxB7qfEzwng2ZTPShYCVrQmVrragxcN66F",
+        "funding_recipient": "FpFU9JQGD1vtfgYuvbbyUFHB8PDVSfCfWyLK1ecDd7aS"
+      },
+      "voters": {
+        "0": {
+          "received": -1.564209,
+          "executed": -1.558807,
+          "offered": -1.199441,
+          "ready": -1.197166,
+          "checkpoint_applied_s": 0.477968,
+          "authority_applied_s": 12.768134,
+          "stall_signed_s": 12.498169,
+          "stall_elapsed_s": 12.020215
+        },
+        "1": {
+          "received": -1.556441,
+          "executed": -1.548515,
+          "offered": -1.185042,
+          "ready": -1.181916,
+          "checkpoint_applied_s": 0.537601,
+          "authority_applied_s": 12.839656,
+          "stall_signed_s": 12.555297,
+          "stall_elapsed_s": 12.017705
+        },
+        "2": {
+          "received": -1.564203,
+          "executed": -1.5598,
+          "offered": -1.198826,
+          "ready": -1.197687,
+          "checkpoint_applied_s": 0.477981,
+          "authority_applied_s": 12.763226,
+          "stall_signed_s": 12.498169,
+          "stall_elapsed_s": 12.020198
+        },
+        "3": {
+          "received": -1.564209,
+          "executed": -1.559892,
+          "offered": -1.199056,
+          "ready": -1.197888,
+          "checkpoint_applied_s": 0.473013,
+          "authority_applied_s": 12.768135,
+          "stall_signed_s": 12.492615,
+          "stall_elapsed_s": 12.019612
+        },
+        "4": {
+          "received": -1.556447,
+          "executed": -1.552215,
+          "offered": -1.104675,
+          "ready": -1.15686,
+          "checkpoint_applied_s": 0.478037,
+          "authority_applied_s": 12.768123,
+          "stall_signed_s": 12.498174,
+          "stall_elapsed_s": 12.020144
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796533981738923526,
+        "4": 1796533981779952181,
+        "0": 1796533981739645944,
+        "2": 1796533981739124451,
+        "1": 1796533981754896039
+      }
+    },
+    {
+      "name": "8000ms-2",
+      "stall_ms": 8000,
+      "exit_code": 0,
+      "takeover_s": 9.289162,
+      "successor_s": 9.835207,
+      "takeover_application_slot": 19,
+      "private": {
+        "native_slot": 12,
+        "native_id": "NVxbb6xNMBTwBL26xMkVBzWEdkD1QTaGjvcnhoLaDoJ",
+        "application_slot": 19,
+        "application_id": "2XqaJzEd3EkSpQsv45CnU3g31cHXwMHreMPiAAYUvHdp",
+        "funding_slot": 19,
+        "signature": "5wSjERt77jsLWB8PjuCeXzRvW2hcx2QqXLPPcicDHayivjivwJ2szvmabj2wd3rMcJhvxx6ddoFzbJhF9U3HxMxc",
+        "file": "0-6enPGjdQGEs2zVMiKoB6GRj3cHoVnp8fv39uBJG27ehX",
+        "funding_recipient": "BiHogYYjg63ztNxkvMuEwEQ6qQLP3g37rbLBF6TPyRvj"
+      },
+      "voters": {
+        "0": {
+          "received": -1.589542,
+          "executed": -1.583935,
+          "offered": -1.118569,
+          "ready": -1.117412,
+          "checkpoint_applied_s": 0.548027,
+          "authority_applied_s": 8.834076,
+          "stall_signed_s": 8.564573,
+          "stall_elapsed_s": 8.016555
+        },
+        "1": {
+          "received": -1.589546,
+          "executed": -1.583439,
+          "offered": -1.1274,
+          "ready": -1.126248,
+          "checkpoint_applied_s": 0.598213,
+          "authority_applied_s": 8.82921,
+          "stall_signed_s": 8.615259,
+          "stall_elapsed_s": 8.017056
+        },
+        "2": {
+          "received": -1.589548,
+          "executed": -1.58428,
+          "offered": -1.127822,
+          "ready": -1.126604,
+          "checkpoint_applied_s": 0.552919,
+          "authority_applied_s": 8.910889,
+          "stall_signed_s": 8.569542,
+          "stall_elapsed_s": 8.016633
+        },
+        "3": {
+          "received": -1.589548,
+          "executed": -1.583138,
+          "offered": -1.130176,
+          "ready": -1.128414,
+          "checkpoint_applied_s": 0.55295,
+          "authority_applied_s": 8.83404,
+          "stall_signed_s": 8.569542,
+          "stall_elapsed_s": 8.0166
+        },
+        "4": {
+          "received": -1.589548,
+          "executed": -1.584443,
+          "offered": -1.13175,
+          "ready": -1.128518,
+          "checkpoint_applied_s": 0.552924,
+          "authority_applied_s": 8.834035,
+          "stall_signed_s": 8.569544,
+          "stall_elapsed_s": 8.01663
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796534016246732295,
+        "4": 1796534016246628705,
+        "0": 1796534016257734280,
+        "2": 1796534016248542314,
+        "1": 1796534016248898835
+      }
+    },
+    {
+      "name": "4000ms-2",
+      "stall_ms": 4000,
+      "exit_code": 0,
+      "takeover_s": 5.141555,
+      "successor_s": 5.79097,
+      "takeover_application_slot": 15,
+      "private": {
+        "native_slot": 39,
+        "native_id": "6g2KZ2syrG193QBEmrB29zQNdMvR1FdgwTTNJfHpJ7nt",
+        "application_slot": 15,
+        "application_id": "G3KvLSgma4z5y4DeNyY6199g2JaAcdSDaXMG3oyib6F4",
+        "funding_slot": 13,
+        "signature": "4HFnoyK6DzGjsPT8JJMvCANd54kDmaisu9oASXjNqYabyKFaYH5zWGvRycoT1dDY4LGa8FqsGMejo7nPbMsJvfh1",
+        "file": "0-6aPtFT6QLjfwdL3Dy4uPPKmCYsg3n2UY4MBE3EvJY5C2",
+        "funding_recipient": "GS67Jea3raMe9gyvTbVamPmDG9LDD48MneU59xzUYDjE"
+      },
+      "voters": {
+        "0": {
+          "received": -1.689572,
+          "executed": -1.68267,
+          "offered": -1.338362,
+          "ready": -1.335235,
+          "checkpoint_applied_s": 0.569916,
+          "authority_applied_s": 4.775211,
+          "stall_signed_s": 4.590167,
+          "stall_elapsed_s": 4.020259
+        },
+        "1": {
+          "received": -1.689568,
+          "executed": -1.685978,
+          "offered": -1.340391,
+          "ready": -1.339146,
+          "checkpoint_applied_s": 0.56474,
+          "authority_applied_s": 4.759107,
+          "stall_signed_s": 4.575355,
+          "stall_elapsed_s": 4.010625
+        },
+        "2": {
+          "received": -1.689572,
+          "executed": -1.685169,
+          "offered": -1.295634,
+          "ready": -1.29419,
+          "checkpoint_applied_s": 0.574973,
+          "authority_applied_s": 4.759114,
+          "stall_signed_s": 4.595018,
+          "stall_elapsed_s": 4.020054
+        },
+        "3": {
+          "received": -1.689572,
+          "executed": -1.684049,
+          "offered": -1.294392,
+          "ready": -1.293092,
+          "checkpoint_applied_s": 0.569783,
+          "authority_applied_s": 4.759123,
+          "stall_signed_s": 4.590281,
+          "stall_elapsed_s": 4.020505
+        },
+        "4": {
+          "received": -1.689572,
+          "executed": -1.684143,
+          "offered": -1.339798,
+          "ready": -1.338083,
+          "checkpoint_applied_s": 0.768786,
+          "authority_applied_s": 4.754169
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796534045607954588,
+        "4": 1796534045562962704,
+        "0": 1796534045565810990,
+        "2": 1796534045606856442,
+        "1": 1796534045561900434
+      }
+    },
+    {
+      "name": "2000ms-2",
+      "stall_ms": 2000,
+      "exit_code": 0,
+      "takeover_s": 3.53666,
+      "successor_s": 4.148317,
+      "takeover_application_slot": 23,
+      "private": {
+        "native_slot": 17,
+        "native_id": "6CCQFVenXNSHySjMPWn2caAr89pJCEDwfZLG4nJgamPo",
+        "application_slot": 23,
+        "application_id": "GXXMwToSLtViGovoct2JvEkKPEQ3AK3L6vkLqUWuK64K",
+        "funding_slot": 20,
+        "signature": "3nGB8JYqV6aSD7yqPqBWJkLb5FXfdC9dXs9zLL5MtSXdiFvcwbUQw8hNH8dWCbiqRLBqsyvxKGB43nLeTQ4betrx",
+        "file": "0-GFQ5kgmcxwA1wWdPYPoJPdbymK7HhAAqz4nY6FxNRktx",
+        "funding_recipient": "6iYq8tKXyefXJ4aFeAiJ5e59BStkrnkJTS9jmrWxoAC9"
+      },
+      "voters": {
+        "0": {
+          "received": -1.730774,
+          "executed": -1.721843,
+          "offered": -1.360751,
+          "ready": -1.357618,
+          "checkpoint_applied_s": 0.679511,
+          "authority_applied_s": 3.082424,
+          "stall_signed_s": 2.698203,
+          "stall_elapsed_s": 2.0187
+        },
+        "1": {
+          "received": -1.7359,
+          "executed": -1.725984,
+          "offered": -1.385992,
+          "ready": -1.38415,
+          "checkpoint_applied_s": 0.632958,
+          "authority_applied_s": 3.094665,
+          "stall_signed_s": 2.653592,
+          "stall_elapsed_s": 2.020641
+        },
+        "2": {
+          "received": -1.730776,
+          "executed": -1.723252,
+          "offered": -1.389162,
+          "ready": -1.38753,
+          "checkpoint_applied_s": 0.633056,
+          "authority_applied_s": 3.082441,
+          "stall_signed_s": 2.65352,
+          "stall_elapsed_s": 2.020472
+        },
+        "3": {
+          "received": -1.730776,
+          "executed": -1.726741,
+          "offered": -1.462771,
+          "ready": -1.461577,
+          "checkpoint_applied_s": 0.627997,
+          "authority_applied_s": 3.082414,
+          "stall_signed_s": 2.643731,
+          "stall_elapsed_s": 2.015744
+        },
+        "4": {
+          "received": -1.730776,
+          "executed": -1.724186,
+          "offered": -1.383967,
+          "ready": -1.38281,
+          "checkpoint_applied_s": 0.632939,
+          "authority_applied_s": 3.077402,
+          "stall_signed_s": 2.648681,
+          "stall_elapsed_s": 2.015755
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796534073196692922,
+        "4": 1796534073275460154,
+        "0": 1796534073300652019,
+        "2": 1796534073270740222,
+        "1": 1796534073274120352
+      }
+    },
+    {
+      "name": "1000ms-2",
+      "stall_ms": 1000,
+      "exit_code": 0,
+      "takeover_s": 2.014103,
+      "successor_s": 2.590988,
+      "takeover_application_slot": 11,
+      "private": {
+        "native_slot": 36,
+        "native_id": "A3omZFyZDAvrrk9xhymVjUaAdVvQ7QWJJXQBecTHM98H",
+        "application_slot": 11,
+        "application_id": "5xxG9YCJtXD9AkuVjSjAApdkg2WgeKn1kB11A2RnNN1W",
+        "funding_slot": 11,
+        "signature": "3KdmBabR4v8XLY8BHCnm9cTbhf38ExWGFdjzwGXmwJ8j4yHZWeCyGuw3ApjrmGeCAbEr3DB7NQr7QgoVyqTfThy8",
+        "file": "0-8ihgd6oem4UgT9GYyyKqF6cNMggPfEsGoQHadZZmURXB",
+        "funding_recipient": "22YfUkZKrCghYxgQJW2PrxN61E2Zu45fHqrzum2bBew5"
+      },
+      "voters": {
+        "0": {
+          "received": -1.532267,
+          "executed": -1.524241,
+          "offered": -1.131545,
+          "ready": -1.129474,
+          "checkpoint_applied_s": 0.337207,
+          "authority_applied_s": 1.599208,
+          "stall_signed_s": 1.355553,
+          "stall_elapsed_s": 1.018356
+        },
+        "1": {
+          "received": -1.537208,
+          "executed": -1.528373,
+          "offered": -1.178172,
+          "ready": -1.176968,
+          "checkpoint_applied_s": 0.341964,
+          "authority_applied_s": 1.599209,
+          "stall_signed_s": 1.360482,
+          "stall_elapsed_s": 1.018528
+        },
+        "2": {
+          "received": -1.537207,
+          "executed": -1.532154,
+          "offered": -1.177508,
+          "ready": -1.176267,
+          "checkpoint_applied_s": 0.341995,
+          "authority_applied_s": 1.604188,
+          "stall_signed_s": 1.360526,
+          "stall_elapsed_s": 1.018537
+        },
+        "3": {
+          "received": -1.537208,
+          "executed": -1.531955,
+          "offered": -1.17903,
+          "ready": -1.177843,
+          "checkpoint_applied_s": 0.341961,
+          "authority_applied_s": 1.599209,
+          "stall_signed_s": 1.360484,
+          "stall_elapsed_s": 1.018533
+        },
+        "4": {
+          "received": -1.532267,
+          "executed": -1.526952,
+          "offered": -1.164204,
+          "ready": -1.163012,
+          "checkpoint_applied_s": 0.342002,
+          "authority_applied_s": 1.599209,
+          "stall_signed_s": 1.360482,
+          "stall_elapsed_s": 1.018487
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796534095895295967,
+        "4": 1796534095910126940,
+        "0": 1796534095943664145,
+        "2": 1796534095896870990,
+        "1": 1796534095896170301
+      }
+    },
+    {
+      "name": "12000ms-3",
+      "stall_ms": 12000,
+      "exit_code": 0,
+      "takeover_s": 13.33831,
+      "successor_s": 13.84615,
+      "takeover_application_slot": 15,
+      "private": {
+        "native_slot": 36,
+        "native_id": "CdfuL7iZsbrnRCUR7JdZ3kVKEUHboFnQXFgxzAxei3Cw",
+        "application_slot": 15,
+        "application_id": "6hccZCJdYwMFaJXf4CuQWCzruEHY5utmULGZpQTLz5Wg",
+        "funding_slot": 12,
+        "signature": "2ho34CT6oZX2TmmCCNEbjQMBoVd7ULiedyKCNf7g6DKBfVnaXuAbHXuiQ24R8zt2WT7WGwNtP5CULxkGUkPDSSkZ",
+        "file": "0-2LwZVSYMMzZz3pC1dw1xbpjjNwCuwwBErk7LBpH9t9wv",
+        "funding_recipient": "BNKSkgecWmp1wReJ8jwcS15YhzRkoCaTAtdeJLUhHjFW"
+      },
+      "voters": {
+        "0": {
+          "received": -1.473286,
+          "executed": -1.468543,
+          "offered": -1.145565,
+          "ready": -1.144245,
+          "checkpoint_applied_s": 0.648236,
+          "authority_applied_s": 12.947746,
+          "stall_signed_s": 12.672704,
+          "stall_elapsed_s": 12.02448
+        },
+        "1": {
+          "received": -1.473284,
+          "executed": -1.467915,
+          "offered": -1.116113,
+          "ready": -1.114982,
+          "checkpoint_applied_s": 0.70238,
+          "authority_applied_s": 12.870017,
+          "stall_signed_s": 12.722656,
+          "stall_elapsed_s": 12.020286
+        },
+        "2": {
+          "received": -1.479316,
+          "executed": -1.469918,
+          "offered": -1.1188,
+          "ready": -1.117618,
+          "checkpoint_applied_s": 0.648236,
+          "authority_applied_s": 12.870017,
+          "stall_signed_s": 12.672701,
+          "stall_elapsed_s": 12.024476
+        },
+        "3": {
+          "received": -1.479356,
+          "executed": -1.471236,
+          "offered": -1.116587,
+          "ready": -1.115433,
+          "checkpoint_applied_s": 0.648267,
+          "authority_applied_s": 12.870017,
+          "stall_signed_s": 12.672701,
+          "stall_elapsed_s": 12.024442
+        },
+        "4": {
+          "received": -1.473262,
+          "executed": -1.469285,
+          "offered": -1.104811,
+          "ready": -1.103671,
+          "checkpoint_applied_s": 0.642863,
+          "authority_applied_s": 12.865115,
+          "stall_signed_s": 12.65474,
+          "stall_elapsed_s": 12.011888
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796534117937578971,
+        "4": 1796534117949341013,
+        "0": 1796534117908766577,
+        "2": 1796534117935393958,
+        "1": 1796534117938029669
+      }
+    },
+    {
+      "name": "8000ms-3",
+      "stall_ms": 8000,
+      "exit_code": 0,
+      "takeover_s": 9.262332,
+      "successor_s": 9.864026,
+      "takeover_application_slot": 11,
+      "private": {
+        "native_slot": 31,
+        "native_id": "BBt38uAk3Rfep9daG54CnxFR9aZRsUE9sEzPjFxLfoq5",
+        "application_slot": 11,
+        "application_id": "4uQ2Z4HXReZeBCCuNUUxPKxUH4EUCCJUCaCe6WYg7VbU",
+        "funding_slot": 11,
+        "signature": "TokJJDTqyhhhRVPsYsbitba8Jt1p8opQfubKxnsyXtUB6pVEKWsTxTJqLvUPuyu8cU1EHS28y9Vm8CzhyJD1wh2",
+        "file": "0-FTSjp77fffpHRa8Y392F4yucuFEQXQ9MjF9sRJ7AYVEY",
+        "funding_recipient": "FW6FBdc5h3GPFgK5XMzyShqnRFSS2MAgxvLkVVVdZp2n"
+      },
+      "voters": {
+        "0": {
+          "received": -1.56278,
+          "executed": -1.552629,
+          "offered": -1.100686,
+          "ready": -1.09922,
+          "checkpoint_applied_s": 0.419126,
+          "authority_applied_s": 8.826894,
+          "stall_signed_s": 8.438886,
+          "stall_elapsed_s": 8.01977
+        },
+        "1": {
+          "received": -1.562779,
+          "executed": -1.557541,
+          "offered": -1.104143,
+          "ready": -1.10263,
+          "checkpoint_applied_s": 0.41426,
+          "authority_applied_s": 8.826899,
+          "stall_signed_s": 8.43397,
+          "stall_elapsed_s": 8.019719
+        },
+        "2": {
+          "received": -1.562778,
+          "executed": -1.556518,
+          "offered": -1.097457,
+          "ready": -1.096226,
+          "checkpoint_applied_s": 0.419125,
+          "authority_applied_s": 8.826891,
+          "stall_signed_s": 8.438886,
+          "stall_elapsed_s": 8.01977
+        },
+        "3": {
+          "received": -1.567654,
+          "executed": -1.55811,
+          "offered": -1.096639,
+          "ready": -1.093402,
+          "checkpoint_applied_s": 0.419124,
+          "authority_applied_s": 8.831791,
+          "stall_signed_s": 8.438883,
+          "stall_elapsed_s": 8.019768
+        },
+        "4": {
+          "received": -1.56278,
+          "executed": -1.557088,
+          "offered": -1.104082,
+          "ready": -1.101293,
+          "checkpoint_applied_s": 0.419127,
+          "authority_applied_s": 8.836901,
+          "stall_signed_s": 8.438883,
+          "stall_elapsed_s": 8.019768
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796534150086124634,
+        "4": 1796534150078233896,
+        "0": 1796534150080306740,
+        "2": 1796534150083300058,
+        "1": 1796534150076896260
+      }
+    },
+    {
+      "name": "4000ms-3",
+      "stall_ms": 4000,
+      "exit_code": 0,
+      "takeover_s": 4.988621,
+      "successor_s": 5.556495,
+      "takeover_application_slot": 23,
+      "private": {
+        "native_slot": 14,
+        "native_id": "8nXg3egVobPc5JfxVxBdsg5afHMNdjskt89qSQW3k2JX",
+        "application_slot": 23,
+        "application_id": "5sFWtaQuVrtXLjbyRiHpLTPE5EbJDSJMcYSLYbRto48i",
+        "funding_slot": 23,
+        "signature": "5WRx6ypRsQxDrWPrHpdzcyqBPGkZWmd6Qx8tQJd3bvePVDvsiG57opvAygs3XRWZRh8NdzRcQVNBK19kNe56XG3v",
+        "file": "0-HQ7DRk7wnSWrs4CFz4GFyDhhbHFjT5i7wNFxg14QFHUG",
+        "funding_recipient": "HssZ6oCPNrwXJXVsGJnXkDRYsuAfhUZ2pDNpjfURBuAy"
+      },
+      "voters": {
+        "0": {
+          "received": -1.605828,
+          "executed": -1.599199,
+          "offered": -1.201214,
+          "ready": -1.200131,
+          "checkpoint_applied_s": 0.366329,
+          "authority_applied_s": 4.559357,
+          "stall_signed_s": 4.382622,
+          "stall_elapsed_s": 4.016303
+        },
+        "1": {
+          "received": -1.60557,
+          "executed": -1.596962,
+          "offered": -1.199844,
+          "ready": -1.198596,
+          "checkpoint_applied_s": 0.36633,
+          "authority_applied_s": 4.614371,
+          "stall_signed_s": 4.382653,
+          "stall_elapsed_s": 4.016337
+        },
+        "2": {
+          "received": -1.605826,
+          "executed": -1.601172,
+          "offered": -1.185736,
+          "ready": -1.184642,
+          "checkpoint_applied_s": 0.36632,
+          "authority_applied_s": 4.55411,
+          "stall_signed_s": 4.382623,
+          "stall_elapsed_s": 4.016316
+        },
+        "3": {
+          "received": -1.605711,
+          "executed": -1.601632,
+          "offered": -1.191305,
+          "ready": -1.18821,
+          "checkpoint_applied_s": 0.366327,
+          "authority_applied_s": 4.559286,
+          "stall_signed_s": 4.382658,
+          "stall_elapsed_s": 4.016339
+        },
+        "4": {
+          "received": -1.600518,
+          "executed": -1.596662,
+          "offered": -1.20138,
+          "ready": -1.200223,
+          "checkpoint_applied_s": 0.361525,
+          "authority_applied_s": 4.559305,
+          "stall_signed_s": 4.377645,
+          "stall_elapsed_s": 4.016129
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796534181765923599,
+        "4": 1796534181753910715,
+        "0": 1796534181754002962,
+        "2": 1796534181769491054,
+        "1": 1796534181755537739
+      }
+    },
+    {
+      "name": "2000ms-3",
+      "stall_ms": 2000,
+      "exit_code": 0,
+      "takeover_s": 3.044502,
+      "successor_s": 3.647926,
+      "takeover_application_slot": 11,
+      "private": {
+        "native_slot": 27,
+        "native_id": "CruquGZEhCqFshE5gn9Jgzom84CvHdj7jgZvDdFbL45w",
+        "application_slot": 11,
+        "application_id": "5sBRbK9sriA6Wp2dwKMrxs9hgfGKsYYTfS2CaMNZ1xaF",
+        "funding_slot": 11,
+        "signature": "3XtW8eiwHsP1hSdvj7RdVTvWwxNYb3wWnxukXpUoKwnLMVTaGR5dSHAKVyLZVZc547QT2pb5BwYEa2SFqh8ufGdw",
+        "file": "0-GN1JWahD5QKQEuoQvFDJ5AvgoPhDu2YT4kNcyDwWaT36",
+        "funding_recipient": "2kE5uEo8ExZxBxrefoUvTd2QynuCDvdCrVZFEX4PFpE8"
+      },
+      "voters": {
+        "0": {
+          "received": -1.44891,
+          "executed": -1.437745,
+          "offered": -1.113414,
+          "ready": -1.112302,
+          "checkpoint_applied_s": 0.379977,
+          "authority_applied_s": 2.617614,
+          "stall_signed_s": 2.395962,
+          "stall_elapsed_s": 2.015993
+        },
+        "1": {
+          "received": -1.444019,
+          "executed": -1.432982,
+          "offered": -1.120208,
+          "ready": -1.119078,
+          "checkpoint_applied_s": 0.374884,
+          "authority_applied_s": 2.605309,
+          "stall_signed_s": 2.391063,
+          "stall_elapsed_s": 2.016192
+        },
+        "2": {
+          "received": -1.444021,
+          "executed": -1.43598,
+          "offered": -1.123362,
+          "ready": -1.122146,
+          "checkpoint_applied_s": 0.379973,
+          "authority_applied_s": 2.605336,
+          "stall_signed_s": 2.400897,
+          "stall_elapsed_s": 2.020932
+        },
+        "3": {
+          "received": -1.444022,
+          "executed": -1.435148,
+          "offered": -1.121324,
+          "ready": -1.118546,
+          "checkpoint_applied_s": 0.379978,
+          "authority_applied_s": 2.60054,
+          "stall_signed_s": 2.400861,
+          "stall_elapsed_s": 2.020892
+        },
+        "4": {
+          "received": -1.444024,
+          "executed": -1.4386,
+          "offered": -1.113546,
+          "ready": -1.112374,
+          "checkpoint_applied_s": 0.379973,
+          "authority_applied_s": 2.605335,
+          "stall_signed_s": 2.400858,
+          "stall_elapsed_s": 2.020892
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796534205607553938,
+        "4": 1796534205613726288,
+        "0": 1796534205613798628,
+        "2": 1796534205603954506,
+        "1": 1796534205607022405
+      }
+    },
+    {
+      "name": "1000ms-3",
+      "stall_ms": 1000,
+      "exit_code": 0,
+      "takeover_s": 2.024398,
+      "successor_s": 2.686661,
+      "takeover_application_slot": 11,
+      "private": {
+        "native_slot": 26,
+        "native_id": "HALKm6oXZzPhyXtBrGUFJsjbuCYnWgcdeKVKGnXh6uAc",
+        "application_slot": 11,
+        "application_id": "7GSHNMJfPJe39bbjg5Ys9hJSF4vNyYNBkGL25ur8j6Uz",
+        "funding_slot": 11,
+        "signature": "58h5TYfv18NqLsUGgNPYQ2Xy9fofN1c58x8vo6QepG5mD3b5vcTqtkC8jGmhUVF6xHDH2bSGNg9BPAzEBHeXpGW8",
+        "file": "0-HZu7G6Ke5RfpzSgss165o3TECtAQYjiTsVZ212T9puQm",
+        "funding_recipient": "tVEQGDh8GCar3NoyAhT3B8xLTEamcGMseb1w8pFqmmg"
+      },
+      "voters": {
+        "0": {
+          "received": -1.52878,
+          "executed": -1.518202,
+          "offered": -1.149296,
+          "ready": -1.147616,
+          "checkpoint_applied_s": 0.359886,
+          "authority_applied_s": 1.654602,
+          "stall_signed_s": 1.377491,
+          "stall_elapsed_s": 1.017612
+        },
+        "1": {
+          "received": -1.528782,
+          "executed": -1.523683,
+          "offered": -1.151632,
+          "ready": -1.150327,
+          "checkpoint_applied_s": 0.354905,
+          "authority_applied_s": 1.665148,
+          "stall_signed_s": 1.372636,
+          "stall_elapsed_s": 1.017742
+        },
+        "2": {
+          "received": -1.52878,
+          "executed": -1.517435,
+          "offered": -1.076761,
+          "ready": -1.075353,
+          "checkpoint_applied_s": 0.359814,
+          "authority_applied_s": 1.638558,
+          "stall_signed_s": 1.377451,
+          "stall_elapsed_s": 1.017646
+        },
+        "3": {
+          "received": -1.528743,
+          "executed": -1.517527,
+          "offered": -1.077658,
+          "ready": -1.076432,
+          "checkpoint_applied_s": 0.359813,
+          "authority_applied_s": 1.654591,
+          "stall_signed_s": 1.37746,
+          "stall_elapsed_s": 1.017656
+        },
+        "4": {
+          "received": -1.533687,
+          "executed": -1.529333,
+          "offered": -1.151977,
+          "ready": -1.150034,
+          "checkpoint_applied_s": 0.359886,
+          "authority_applied_s": 1.654607,
+          "stall_signed_s": 1.377454,
+          "stall_elapsed_s": 1.017575
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796534227651501773,
+        "4": 1796534227577899905,
+        "0": 1796534227580317438,
+        "2": 1796534227652580434,
+        "1": 1796534227577606353
+      }
+    },
+    {
+      "name": "12000ms-4",
+      "stall_ms": 12000,
+      "exit_code": 0,
+      "takeover_s": 13.272177,
+      "successor_s": 13.95669,
+      "takeover_application_slot": 27,
+      "private": {
+        "native_slot": 17,
+        "native_id": "izxTXqvn6pH1L9LzP5oDRkJK7muTvfS7mgB5yTH5VC3",
+        "application_slot": 27,
+        "application_id": "8LAVGjELiGHEsZRMGSGNGFFM7ymm8Retrxp7utPgv5a5",
+        "funding_slot": 24,
+        "signature": "4hz6msZVUTfdfDxvuoneLtM1gkEaTKY6heufSuwR5u8zrUWfo5R37pHS3WivDx5p6yhxyWwUxZxBLYXdDRPu5mrS",
+        "file": "0-Ah6pZ3mf7jzaL2X61apRQy5fr7v8KGVLpEiLucKRG5T5",
+        "funding_recipient": "7pzpm79yUTbEG3FGnw9neCMn3254AHjN1DEG8m2f5hUJ"
+      },
+      "voters": {
+        "0": {
+          "received": -1.437046,
+          "executed": -1.433414,
+          "offered": -1.113312,
+          "ready": -1.112132,
+          "checkpoint_applied_s": 0.681307,
+          "authority_applied_s": 12.862113,
+          "stall_signed_s": 12.698613,
+          "stall_elapsed_s": 12.017316
+        },
+        "1": {
+          "received": -1.444543,
+          "executed": -1.439711,
+          "offered": -1.09753,
+          "ready": -1.095128,
+          "checkpoint_applied_s": 0.63168,
+          "authority_applied_s": 12.862079,
+          "stall_signed_s": 12.64723,
+          "stall_elapsed_s": 12.015558
+        },
+        "2": {
+          "received": -1.437048,
+          "executed": -1.432738,
+          "offered": -1.117412,
+          "ready": -1.114966,
+          "checkpoint_applied_s": 0.626816,
+          "authority_applied_s": 12.862113,
+          "stall_signed_s": 12.642368,
+          "stall_elapsed_s": 12.015562
+        },
+        "3": {
+          "received": -1.437049,
+          "executed": -1.432546,
+          "offered": -1.117,
+          "ready": -1.115833,
+          "checkpoint_applied_s": 0.631683,
+          "authority_applied_s": 13.101061,
+          "stall_signed_s": 12.647279,
+          "stall_elapsed_s": 12.015603
+        },
+        "4": {
+          "received": -1.444545,
+          "executed": -1.440026,
+          "offered": -1.112995,
+          "ready": -1.109713,
+          "checkpoint_applied_s": 0.63169,
+          "authority_applied_s": 12.857192,
+          "stall_signed_s": 12.652362,
+          "stall_elapsed_s": 12.020679
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796534252924246126,
+        "4": 1796534252930366629,
+        "0": 1796534252927947061,
+        "2": 1796534252925113070,
+        "1": 1796534252944951095
+      }
+    },
+    {
+      "name": "8000ms-4",
+      "stall_ms": 8000,
+      "exit_code": 0,
+      "takeover_s": 9.269497,
+      "successor_s": 9.721142,
+      "takeover_application_slot": 23,
+      "private": {
+        "native_slot": 15,
+        "native_id": "GBVJBwDpUexLJtz73g1ZzQwf2ifwkSmwMSqewgtfmBLM",
+        "application_slot": 23,
+        "application_id": "2m5wKRoPHvzdFqFNzgSNiPd6vRXVVZE2CRytX5Q6Vym5",
+        "funding_slot": 23,
+        "signature": "3rTxMwKJaT9UNGqi3Xf4QQzzNNJ9ZHNnxhYxqY5ZGcUS1ZGXiuZBJepi3eeG8CjDwfCSH2DVVRtxpAyRSVjBpqoZ",
+        "file": "0-BanVAuWrtY5aUFi7xHC3BrsCchUU2G85HXqm3oRcnvVr",
+        "funding_recipient": "2wbDWNmZsCGkoGJqGCi8x1HNgwn7RE9ohoy4ZSzkbfFd"
+      },
+      "voters": {
+        "0": {
+          "received": -1.620195,
+          "executed": -1.616537,
+          "offered": -1.183536,
+          "ready": -1.18182,
+          "checkpoint_applied_s": 0.53354,
+          "authority_applied_s": 8.813351,
+          "stall_signed_s": 8.553672,
+          "stall_elapsed_s": 8.020141
+        },
+        "1": {
+          "received": -1.62518,
+          "executed": -1.621295,
+          "offered": -1.186238,
+          "ready": -1.184515,
+          "checkpoint_applied_s": 0.484074,
+          "authority_applied_s": 8.74734,
+          "stall_signed_s": 8.504359,
+          "stall_elapsed_s": 8.020294
+        },
+        "2": {
+          "received": -1.620189,
+          "executed": -1.611936,
+          "offered": -1.23452,
+          "ready": -1.233252,
+          "checkpoint_applied_s": 0.479031,
+          "authority_applied_s": 8.747351,
+          "stall_signed_s": 8.499456,
+          "stall_elapsed_s": 8.020442
+        },
+        "3": {
+          "received": -1.620196,
+          "executed": -1.615733,
+          "offered": -1.237027,
+          "ready": -1.233874,
+          "checkpoint_applied_s": 0.488748,
+          "authority_applied_s": 8.742468,
+          "stall_signed_s": 8.509436,
+          "stall_elapsed_s": 8.020696
+        },
+        "4": {
+          "received": -1.620194,
+          "executed": -1.611989,
+          "offered": -1.18265,
+          "ready": -1.179364,
+          "checkpoint_applied_s": 0.483951,
+          "authority_applied_s": 8.747318,
+          "stall_signed_s": 8.504361,
+          "stall_elapsed_s": 8.020417
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796534288611951101,
+        "4": 1796534288666461347,
+        "0": 1796534288664005174,
+        "2": 1796534288612572735,
+        "1": 1796534288661309861
+      }
+    },
+    {
+      "name": "4000ms-4",
+      "stall_ms": 4000,
+      "exit_code": 0,
+      "takeover_s": 5.019207,
+      "successor_s": 5.559767,
+      "takeover_application_slot": 19,
+      "private": {
+        "native_slot": 12,
+        "native_id": "FX9pZrq64sbycrwZEqmaiB52tmF7PDrMRcVxwmarsJUr",
+        "application_slot": 19,
+        "application_id": "CkFmyeSb4saQCvmbKh7CQvzupNLUC5XZvLKykonKLcou",
+        "funding_slot": 19,
+        "signature": "5ojQScaup9YzgL9EjquMk6X7WEjxejE71PcdWTQPwXBL8vtAknHZuDPQzbF7ryivt9rLbtfzDoBESiPtb3QQ7Xj8",
+        "file": "0-Eu9n4LRPDn2Kuaca8aTPu1EgNUsZnZdqtj9v9ay2WmEQ",
+        "funding_recipient": "FVHbscfdQgu2GD3BTfTrGKNV6w142etq7EW1Dcqt7Pph"
+      },
+      "voters": {
+        "0": {
+          "received": -1.54644,
+          "executed": -1.539118,
+          "offered": -1.094214,
+          "ready": -1.091007,
+          "checkpoint_applied_s": 0.38678,
+          "authority_applied_s": 4.583421,
+          "stall_signed_s": 4.402796,
+          "stall_elapsed_s": 4.016026
+        },
+        "1": {
+          "received": -1.546441,
+          "executed": -1.541789,
+          "offered": -1.151637,
+          "ready": -1.150423,
+          "checkpoint_applied_s": 0.391744,
+          "authority_applied_s": 4.59597,
+          "stall_signed_s": 4.412802,
+          "stall_elapsed_s": 4.021064
+        },
+        "2": {
+          "received": -1.546446,
+          "executed": -1.541899,
+          "offered": -1.15265,
+          "ready": -1.14946,
+          "checkpoint_applied_s": 0.391869,
+          "authority_applied_s": 4.583413,
+          "stall_signed_s": 4.412798,
+          "stall_elapsed_s": 4.020946
+        },
+        "3": {
+          "received": -1.551431,
+          "executed": -1.547233,
+          "offered": -1.148699,
+          "ready": -1.146694,
+          "checkpoint_applied_s": 0.391742,
+          "authority_applied_s": 4.578465,
+          "stall_signed_s": 4.407792,
+          "stall_elapsed_s": 4.016059
+        },
+        "4": {
+          "received": -1.551425,
+          "executed": -1.542992,
+          "offered": -1.117254,
+          "ready": -1.116077,
+          "checkpoint_applied_s": 0.391744,
+          "authority_applied_s": 4.58343,
+          "stall_signed_s": 4.412798,
+          "stall_elapsed_s": 4.021063
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796534319108643701,
+        "4": 1796534319139261493,
+        "0": 1796534319164331169,
+        "2": 1796534319105877801,
+        "1": 1796534319104915410
+      }
+    },
+    {
+      "name": "2000ms-4",
+      "stall_ms": 2000,
+      "exit_code": 0,
+      "takeover_s": 3.22035,
+      "successor_s": 3.785541,
+      "takeover_application_slot": 19,
+      "private": {
+        "native_slot": 12,
+        "native_id": "2Qv84C7UvwfbCpm6G2P3zaRUjt6Y3HfWzHzXs1jAnosB",
+        "application_slot": 19,
+        "application_id": "CSHZ1jM4sGNPt5FwK4rZ3vT1iDrHs9VdgFT4f9zhfJHg",
+        "funding_slot": 19,
+        "signature": "bvCRo4z89G5o6bgYSWeGvsimSCcDMEnPJjq8txwUXMdFu43MRB39w7VuS7yincAk4UuSV8VemGV7dfARYyVLqfr",
+        "file": "0-Hzeb6ucykPWJ8KANM2RhLuRP5v36reAgQ37MSJkPWZMw",
+        "funding_recipient": "3dqmm3MYWH1gCRnWJgXM56i4TBpr28NJBodH6kmiwEic"
+      },
+      "voters": {
+        "0": {
+          "received": -1.55864,
+          "executed": -1.550027,
+          "offered": -1.19613,
+          "ready": -1.193749,
+          "checkpoint_applied_s": 0.554633,
+          "authority_applied_s": 2.821851,
+          "stall_signed_s": 2.567142,
+          "stall_elapsed_s": 2.012519
+        },
+        "1": {
+          "received": -1.553426,
+          "executed": -1.548319,
+          "offered": -1.198719,
+          "ready": -1.195582,
+          "checkpoint_applied_s": 0.605967,
+          "authority_applied_s": 2.756689,
+          "stall_signed_s": 2.622067,
+          "stall_elapsed_s": 2.01611
+        },
+        "2": {
+          "received": -1.553425,
+          "executed": -1.546926,
+          "offered": -1.203591,
+          "ready": -1.20043,
+          "checkpoint_applied_s": 0.559666,
+          "authority_applied_s": 2.756697,
+          "stall_signed_s": 2.577133,
+          "stall_elapsed_s": 2.017494
+        },
+        "3": {
+          "received": -1.558641,
+          "executed": -1.554767,
+          "offered": -1.210232,
+          "ready": -1.209099,
+          "checkpoint_applied_s": 0.559654,
+          "authority_applied_s": 2.751728,
+          "stall_signed_s": 2.577128,
+          "stall_elapsed_s": 2.017483
+        },
+        "4": {
+          "received": -1.558642,
+          "executed": -1.554317,
+          "offered": -1.211178,
+          "ready": -1.210025,
+          "checkpoint_applied_s": 0.559699,
+          "authority_applied_s": 2.756688,
+          "stall_signed_s": 2.577133,
+          "stall_elapsed_s": 2.017443
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796534345208394739,
+        "4": 1796534345207468129,
+        "0": 1796534345223744223,
+        "2": 1796534345217063747,
+        "1": 1796534345221911160
+      }
+    },
+    {
+      "name": "1000ms-4",
+      "stall_ms": 1000,
+      "exit_code": 0,
+      "takeover_s": 2.243015,
+      "successor_s": 2.864843,
+      "takeover_application_slot": 23,
+      "private": {
+        "native_slot": 15,
+        "native_id": "A9crLjXmC6sYTNcTKwTexxmDyEmaH4GdZUA2QR4ZAMGd",
+        "application_slot": 23,
+        "application_id": "FdSxiFHYPk6gYKwtimjRuctECk63ZnQTYCu5yAFvsF27",
+        "funding_slot": 23,
+        "signature": "JrQ5HnRAP7AWfttkymt1C3AovauGHvHPDvhMkXvWfsD8uFzyN7pxnAYER7dBueovndXyhhDfcJVu5QxhuQoJo42",
+        "file": "0-4pRYtEGhYeh1cbZWBtXHpKd4JeX36TWn4G3qUxoNufR4",
+        "funding_recipient": "GFD5WZvgNbwf7s2n4rJ14VBHLqEqT3fEE65SWfNRe5vM"
+      },
+      "voters": {
+        "0": {
+          "received": -1.625885,
+          "executed": -1.619135,
+          "offered": -1.235169,
+          "ready": -1.232572,
+          "checkpoint_applied_s": 0.512269,
+          "authority_applied_s": 1.882775,
+          "stall_signed_s": 1.530444,
+          "stall_elapsed_s": 1.018188
+        },
+        "1": {
+          "received": -1.630831,
+          "executed": -1.625612,
+          "offered": -1.236272,
+          "ready": -1.235138,
+          "checkpoint_applied_s": 0.466654,
+          "authority_applied_s": 1.810581,
+          "stall_signed_s": 1.486103,
+          "stall_elapsed_s": 1.019455
+        },
+        "2": {
+          "received": -1.625889,
+          "executed": -1.621275,
+          "offered": -1.235091,
+          "ready": -1.233737,
+          "checkpoint_applied_s": 0.466654,
+          "authority_applied_s": 1.815548,
+          "stall_signed_s": 1.486061,
+          "stall_elapsed_s": 1.019413
+        },
+        "3": {
+          "received": -1.625889,
+          "executed": -1.62004,
+          "offered": -1.237976,
+          "ready": -1.236758,
+          "checkpoint_applied_s": 0.466712,
+          "authority_applied_s": 1.815552,
+          "stall_signed_s": 1.486104,
+          "stall_elapsed_s": 1.0194
+        },
+        "4": {
+          "received": -1.625884,
+          "executed": -1.620903,
+          "offered": -1.236819,
+          "ready": -1.235639,
+          "checkpoint_applied_s": 0.461643,
+          "authority_applied_s": 1.815549,
+          "stall_signed_s": 1.481244,
+          "stall_elapsed_s": 1.019612
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796534370653940137,
+        "4": 1796534370655059022,
+        "0": 1796534370658125951,
+        "2": 1796534370656961308,
+        "1": 1796534370655560119
+      }
+    },
+    {
+      "name": "12000ms-5",
+      "stall_ms": 12000,
+      "exit_code": 0,
+      "takeover_s": 13.22754,
+      "successor_s": 13.889034,
+      "takeover_application_slot": 11,
+      "private": {
+        "native_slot": 32,
+        "native_id": "6f7denZ7JZppUmV9Z8LoTy2Q9Eohm3n81ABq3EuEuFK4",
+        "application_slot": 11,
+        "application_id": "2whTFy67k8NMcDNf62sy2c93pxE8Pa2xQWkvEMcn3yPi",
+        "funding_slot": 11,
+        "signature": "pb4LrK5HPe7coJoQJiaHz7rjKaCzcYHDn5zd5N942G1rxcSwWoYTdFCRCgtr99NLACPm8yQjyMMRW54MdKoXJJ1",
+        "file": "0-24FH5zu9SoP6fiQwzWTe93hZazP8P96fSa34HWM4GU2s",
+        "funding_recipient": "CkdwNsUuZ8bsGtdTFQkoU4Yib837ajEvDhYYy6pSy5x1"
+      },
+      "voters": {
+        "0": {
+          "received": -1.688613,
+          "executed": -1.683339,
+          "offered": -1.207588,
+          "ready": -1.206262,
+          "checkpoint_applied_s": 0.639716,
+          "authority_applied_s": 12.919786,
+          "stall_signed_s": 12.650809,
+          "stall_elapsed_s": 12.011102
+        },
+        "1": {
+          "received": -1.693743,
+          "executed": -1.687705,
+          "offered": -1.206839,
+          "ready": -1.205653,
+          "checkpoint_applied_s": 0.583134,
+          "authority_applied_s": 12.876002,
+          "stall_signed_s": 12.602498,
+          "stall_elapsed_s": 12.019374
+        },
+        "2": {
+          "received": -1.69374,
+          "executed": -1.681487,
+          "offered": -1.222085,
+          "ready": -1.220228,
+          "checkpoint_applied_s": 0.578143,
+          "authority_applied_s": 12.880862,
+          "stall_signed_s": 12.597464,
+          "stall_elapsed_s": 12.019332
+        },
+        "3": {
+          "received": -1.693771,
+          "executed": -1.687004,
+          "offered": -1.21812,
+          "ready": -1.215769,
+          "checkpoint_applied_s": 0.583112,
+          "authority_applied_s": 12.88089,
+          "stall_signed_s": 12.602481,
+          "stall_elapsed_s": 12.019378
+        },
+        "4": {
+          "received": -1.688536,
+          "executed": -1.683392,
+          "offered": -1.214483,
+          "ready": -1.213274,
+          "checkpoint_applied_s": 0.583059,
+          "authority_applied_s": 12.8809,
+          "stall_signed_s": 12.60244,
+          "stall_elapsed_s": 12.019391
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796534391944804366,
+        "4": 1796534391947300175,
+        "0": 1796534391954311929,
+        "2": 1796534391940345517,
+        "1": 1796534391954920830
+      }
+    },
+    {
+      "name": "8000ms-5",
+      "stall_ms": 8000,
+      "exit_code": 0,
+      "takeover_s": 9.242114,
+      "successor_s": 9.846493,
+      "takeover_application_slot": 19,
+      "private": {
+        "native_slot": 12,
+        "native_id": "3Ka9XGLHibWJ9DrWau7CXxxpvzig5kTpZS8AE5GeiRJ7",
+        "application_slot": 19,
+        "application_id": "Fnfvp169f313sQ62RGPnzcYMRsfECftALz4vSYWBGCa8",
+        "funding_slot": 19,
+        "signature": "5b4LZqz7emLaz2EzJEDcwM7YBJvvr2WY2csgBtLuf3r9H4KG8Xmsgtf1krHJt52dmM5dytqeFDW4TooWjvMjdDQY",
+        "file": "0-9kvsB6PQHyPe1NfgfQ2P6aykLrzRCXcBvdsowkNdkgwF",
+        "funding_recipient": "3q3h7jCUCNTYV3xLr2dMhxEf6BKYYFqhhtP9NBTKYrfc"
+      },
+      "voters": {
+        "0": {
+          "received": -1.555614,
+          "executed": -1.549728,
+          "offered": -1.184292,
+          "ready": -1.183122,
+          "checkpoint_applied_s": 0.550322,
+          "authority_applied_s": 8.833522,
+          "stall_signed_s": 8.56649,
+          "stall_elapsed_s": 8.016176
+        },
+        "1": {
+          "received": -1.555614,
+          "executed": -1.551626,
+          "offered": -1.184222,
+          "ready": -1.18306,
+          "checkpoint_applied_s": 0.600274,
+          "authority_applied_s": 8.828524,
+          "stall_signed_s": 8.613148,
+          "stall_elapsed_s": 8.012883
+        },
+        "2": {
+          "received": -1.555613,
+          "executed": -1.552084,
+          "offered": -1.165309,
+          "ready": -1.164103,
+          "checkpoint_applied_s": 0.550329,
+          "authority_applied_s": 8.849714,
+          "stall_signed_s": 8.566485,
+          "stall_elapsed_s": 8.016166
+        },
+        "3": {
+          "received": -1.555607,
+          "executed": -1.547657,
+          "offered": -1.189261,
+          "ready": -1.188084,
+          "checkpoint_applied_s": 0.550324,
+          "authority_applied_s": 8.833515,
+          "stall_signed_s": 8.566484,
+          "stall_elapsed_s": 8.016169
+        },
+        "4": {
+          "received": -1.560613,
+          "executed": -1.553136,
+          "offered": -1.184086,
+          "ready": -1.18087,
+          "checkpoint_applied_s": 0.545296,
+          "authority_applied_s": 8.833511,
+          "stall_signed_s": 8.561537,
+          "stall_elapsed_s": 8.016253
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796534426641784854,
+        "4": 1796534426648998626,
+        "0": 1796534426646747454,
+        "2": 1796534426665766260,
+        "1": 1796534426646808641
+      }
+    },
+    {
+      "name": "4000ms-5",
+      "stall_ms": 4000,
+      "exit_code": 0,
+      "takeover_s": 5.237081,
+      "successor_s": 5.747688,
+      "takeover_application_slot": 23,
+      "private": {
+        "native_slot": 14,
+        "native_id": "6mrUL5zLfVtcuZ55gqykUT8wRaKeZgU3hpJVgkKg7Ejn",
+        "application_slot": 23,
+        "application_id": "CdpDrvzvHmXCZiXsdL5YVRfKQiGtvmCaKDFh6NxnPDL6",
+        "funding_slot": 23,
+        "signature": "454KLkn7hDCpPKVFKjv3FPego5cfsAdbkdNtsVcYPrpSmvqDFX5xS3cnqDgWQgzhAx4bHBVcDb6jBNYoWgDE3Fmy",
+        "file": "0-3pT6wxE36pFkzZpm7KGhMF29iX99jxuqWV22owuXr5Z2",
+        "funding_recipient": "AAbs3RLAc1o9Xj2ZDgHBvh8KBuuMAkzV7Z2Jt9X7YekW"
+      },
+      "voters": {
+        "0": {
+          "received": -1.59365,
+          "executed": -1.588289,
+          "offered": -1.206011,
+          "ready": -1.204803,
+          "checkpoint_applied_s": 0.544281,
+          "authority_applied_s": 4.78917,
+          "stall_signed_s": 4.564662,
+          "stall_elapsed_s": 4.020388
+        },
+        "1": {
+          "received": -1.598565,
+          "executed": -1.588191,
+          "offered": -1.11121,
+          "ready": -1.110017,
+          "checkpoint_applied_s": 0.554965,
+          "authority_applied_s": 4.84945,
+          "stall_signed_s": 4.574382,
+          "stall_elapsed_s": 4.019426
+        },
+        "2": {
+          "received": -1.593651,
+          "executed": -1.585216,
+          "offered": -1.125616,
+          "ready": -1.122453,
+          "checkpoint_applied_s": 0.549151,
+          "authority_applied_s": 4.78418,
+          "stall_signed_s": 4.564725,
+          "stall_elapsed_s": 4.015581
+        },
+        "3": {
+          "received": -1.593651,
+          "executed": -1.586678,
+          "offered": -1.139058,
+          "ready": -1.137869,
+          "checkpoint_applied_s": 0.544235,
+          "authority_applied_s": 4.78418,
+          "stall_signed_s": 4.559622,
+          "stall_elapsed_s": 4.015395
+        },
+        "4": {
+          "received": -1.593651,
+          "executed": -1.589773,
+          "offered": -1.138886,
+          "ready": -1.137555,
+          "checkpoint_applied_s": 0.549148,
+          "authority_applied_s": 4.779229,
+          "stall_signed_s": 4.569561,
+          "stall_elapsed_s": 4.02042
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796534458401173410,
+        "4": 1796534458401486737,
+        "0": 1796534458334239439,
+        "2": 1796534458416588536,
+        "1": 1796534458429024584
+      }
+    },
+    {
+      "name": "2000ms-5",
+      "stall_ms": 2000,
+      "exit_code": 0,
+      "takeover_s": 2.98898,
+      "successor_s": 3.543414,
+      "takeover_application_slot": 11,
+      "private": {
+        "native_slot": 32,
+        "native_id": "2SqH7KwfbiP7PjL3FtCS3bj5MyKPYP3GoDgLVZcWN9Wi",
+        "application_slot": 11,
+        "application_id": "ECdUoJWk75YTJVWndVdXDkM1yVuBPX2o4mdYF3YE8mTL",
+        "funding_slot": 10,
+        "signature": "66BCL9votsEQzHU7JhKMRjbryzu54CKov47pdKgdEE5FRWw5rSLR6U8uC1uwrMgUEKx2Z23S5A48XNZzxujBBFmm",
+        "file": "0-F2XtbjJvwv4X2gmxqHR3fbAq7aw9zt1WSRBawRzyZGY9",
+        "funding_recipient": "F7ZYLmxdS4d5BMeaXUcpf1qyYNQjfpUdmXjcfz4xu22d"
+      },
+      "voters": {
+        "0": {
+          "received": -1.420009,
+          "executed": -1.415322,
+          "offered": -1.084723,
+          "ready": -1.083352,
+          "checkpoint_applied_s": 0.43145,
+          "authority_applied_s": 2.576245,
+          "stall_signed_s": 2.451544,
+          "stall_elapsed_s": 2.020105
+        },
+        "1": {
+          "received": -1.419999,
+          "executed": -1.415526,
+          "offered": -1.092644,
+          "ready": -1.091436,
+          "checkpoint_applied_s": 0.385055,
+          "authority_applied_s": 2.576254,
+          "stall_signed_s": 2.401521,
+          "stall_elapsed_s": 2.016474
+        },
+        "2": {
+          "received": -1.420009,
+          "executed": -1.410697,
+          "offered": -1.081358,
+          "ready": -1.080193,
+          "checkpoint_applied_s": 0.385141,
+          "authority_applied_s": 2.824859,
+          "stall_signed_s": 2.401516,
+          "stall_elapsed_s": 2.016397
+        },
+        "3": {
+          "received": -1.425678,
+          "executed": -1.419388,
+          "offered": -1.086772,
+          "ready": -1.084893,
+          "checkpoint_applied_s": 0.380294,
+          "authority_applied_s": 2.576248,
+          "stall_signed_s": 2.396469,
+          "stall_elapsed_s": 2.016183
+        },
+        "4": {
+          "received": -1.420014,
+          "executed": -1.413989,
+          "offered": -1.08698,
+          "ready": -1.084187,
+          "checkpoint_applied_s": 0.385051,
+          "authority_applied_s": 2.571264,
+          "stall_signed_s": 2.401516,
+          "stall_elapsed_s": 2.016472
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796534482289794798,
+        "4": 1796534482290501282,
+        "0": 1796534482291336298,
+        "2": 1796534482294494757,
+        "1": 1796534482283252270
+      }
+    },
+    {
+      "name": "1000ms-5",
+      "stall_ms": 1000,
+      "exit_code": 0,
+      "takeover_s": 2.18359,
+      "successor_s": 2.783265,
+      "takeover_application_slot": 11,
+      "private": {
+        "native_slot": 36,
+        "native_id": "Bjag5xvPQH94GxdAoehbc35i9k146m93nJXZAYH77CmT",
+        "application_slot": 11,
+        "application_id": "6fcfEdgF1hhxyvi44C93o6SF1piw73fSKBAnDHwGfQAq",
+        "funding_slot": 11,
+        "signature": "5vwAdPJEtEuTfnrhzocF5xG1XgH86zDNKUuaUv5mYGksZXiy8DomoMBQJFS4H6zY4gWajn8a4BLRhv4JCqEsiXS5",
+        "file": "0-Bx5gXZL1B57uU1i7oURXgzKQooJQCxPKprUu6Zet2673",
+        "funding_recipient": "DuxL3r9kmPADgchEZfkg9Et1NymXgakcGdNuiXCijg9P"
+      },
+      "voters": {
+        "0": {
+          "received": -1.438637,
+          "executed": -1.43291,
+          "offered": -1.105688,
+          "ready": -1.10398,
+          "checkpoint_applied_s": 0.409379,
+          "authority_applied_s": 1.744423,
+          "stall_signed_s": 1.429652,
+          "stall_elapsed_s": 1.020281
+        },
+        "1": {
+          "received": -1.444063,
+          "executed": -1.439325,
+          "offered": -1.109518,
+          "ready": -1.108341,
+          "checkpoint_applied_s": 0.450308,
+          "authority_applied_s": 1.739647,
+          "stall_signed_s": 1.467184,
+          "stall_elapsed_s": 1.016891
+        },
+        "2": {
+          "received": -1.444063,
+          "executed": -1.439382,
+          "offered": -1.10854,
+          "ready": -1.107318,
+          "checkpoint_applied_s": 0.409382,
+          "authority_applied_s": 1.744408,
+          "stall_signed_s": 1.429657,
+          "stall_elapsed_s": 1.020285
+        },
+        "3": {
+          "received": -1.438658,
+          "executed": -1.433932,
+          "offered": -1.102466,
+          "ready": -1.101295,
+          "checkpoint_applied_s": 0.409412,
+          "authority_applied_s": 1.744439,
+          "stall_signed_s": 1.429648,
+          "stall_elapsed_s": 1.020244
+        },
+        "4": {
+          "received": -1.44406,
+          "executed": -1.434893,
+          "offered": -1.105678,
+          "ready": -1.104506,
+          "checkpoint_applied_s": 0.404345,
+          "authority_applied_s": 1.989889,
+          "stall_signed_s": 1.42473,
+          "stall_elapsed_s": 1.020397
+        }
+      },
+      "all_ready_before_cut": true,
+      "checkpoint_ready_unix_ns": {
+        "3": 1796534504071459360,
+        "4": 1796534504068248095,
+        "0": 1796534504068773566,
+        "2": 1796534504065436270,
+        "1": 1796534504064413153
+      }
+    }
+  ]
+}

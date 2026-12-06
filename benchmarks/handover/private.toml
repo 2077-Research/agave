@@ -1,0 +1,5 @@
+primary = ["127.0.0.1:31000","127.0.0.1:31100","127.0.0.1:31200","127.0.0.1:31300"]
+wan = ["127.0.0.1:31400","127.0.0.1:31500","127.0.0.1:31600","127.0.0.1:31700","127.0.0.1:31800"]
+# The first two voters can form ordinary notarization (5/8 stake). No
+# recipient can combine that set with its own vote to reach fast finality.
+wan_weights = [3,2,1,1,1]
