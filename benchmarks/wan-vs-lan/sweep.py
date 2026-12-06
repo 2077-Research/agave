@@ -12,7 +12,22 @@ import time
 import tomllib
 import uuid
 
+from observe import finish
+
 SLOTS = (200, 100, 50, 20, 10)
+NOFILE = "--property=LimitNOFILE=1000000"
+
+
+def recount(remote, ingress, root, tag, dest, payers_file):
+    window = json.loads((dest / "window.json").read_text())
+    lo, hi = window["start"], window["end"]
+    payers = json.loads(payers_file.read_text())["payers"]
+    public_keys = "".join(f'{payer["publicKey"]}\n' for payer in payers)
+    result = remote(ingress, "systemd-run", "--user", "--unit", tag + "-recount",
+                    "--pipe", "--wait", "--quiet", "--collect", NOFILE, "--property=RuntimeMaxSec=180",
+                    root + "block-count", root + tag + "/ledger", "/dev/stdin", lo[1], hi[1],
+                    input=public_keys, capture_output=True, text=True, timeout=195)
+    finish(dest, json.loads(result.stdout), lo, hi, window["client_cleanup_timeout"], count_source="ledger")
 
 
 def sweep(args):
@@ -35,14 +50,24 @@ def sweep(args):
     control = Path(tempfile.gettempdir())/run_id
     control.mkdir(mode=0o700,exist_ok=True)
     ssh.extend(["-o","ControlMaster=auto","-o","ControlPersist=45","-o","ControlPath="+str(control/"%C")])
-    def remote(ip, *cmd, **kw):
-        return subprocess.run([*ssh,ip,shlex.join(str(c) for c in cmd)],check=True,**kw)
+    def remote(ip, *cmd, check=True, **kw):
+        return subprocess.run([*ssh,ip,shlex.join(str(c) for c in cmd)],check=check,**kw)
     def copy(src,dst):
         subprocess.run(["rsync","-aq","-e",shlex.join(ssh),str(src),str(dst)],check=True)
     hosts = [client,*roles]
     def parallel(action, group):
         with ThreadPoolExecutor(max_workers=len(group)) as pool:
             return list(pool.map(action,group))
+
+    def check_user_service(ip):
+        probe = remote(ip, "systemd-run", "--user", "--pipe", "--wait", "--quiet", "--collect",
+                       NOFILE, "id", "-u", check=False, capture_output=True, text=True, timeout=20)
+        if probe.returncode:
+            raise RuntimeError(f"systemd user service check failed on {ip}: {probe.stderr.strip()}")
+        if probe.stdout.strip() == "0":
+            raise ValueError(f"validator host {ip} must use a non-root SSH account")
+
+    parallel(check_user_service, roles)
     homes = dict(zip(hosts,parallel(lambda ip:remote(ip,"pwd",capture_output=True,text=True).stdout.strip(),hosts)))
     args.output.mkdir(exist_ok=True)
     def prepare(ip):
@@ -106,11 +131,16 @@ def sweep(args):
             def start(i):
                 ip=ips[i]
                 root=homes[ip]+"/stock-agave/"
-                remote(ip,"sudo","systemd-run","--unit",tag,"--property=KillMode=control-group",
-                       "--property=LimitNOFILE=1000000","--property=RuntimeMaxSec=270",
+                directory = root + tag
+                log = directory + ".log"
+                remote(ip, "install", "-m", "600", "/dev/null", log)
+                remote(ip,"systemd-run","--user","--unit",tag,"--property=Type=exec","--property=KillMode=control-group",
+                       NOFILE,"--property=RuntimeMaxSec=270",
+                       f"--property=StandardOutput=append:{log}", "--property=StandardError=inherit",
                        "python3",root+"node.py",root+binary,root+f"genesis/{slot}",root+"keys",
-                       root+tag,peers[i],peers[0],capture_output=True)
+                       directory,peers[i],peers[0],capture_output=True)
             root=homes[client]+"/stock-agave/"
+            collected = False
             try:
                 start(0)
                 host, port = peers[0].split(":")
@@ -130,16 +160,32 @@ def sweep(args):
                 # Save all client-side observations even if discovery, load or counting failed.
                 try:
                     copy(client+":"+root+tag+"/",str(dest)+"/")
+                    collected = True
                 except subprocess.CalledProcessError as e:
                     (dest/"collection-error.txt").write_text(str(e)+"\n")
                 def stop(ip):
                     with (dest/f"{ip}.log").open("w") as f:
-                        subprocess.run([*ssh,ip,"sudo systemctl stop "+tag],stdout=f,stderr=f)
-                        cmd = ["sudo","journalctl","--no-pager","-u",tag,"--grep",
-                               r"Unable to produce window|block_creation_loop.*new fork|new root [0-9]+$|consensus_pool_generated_certs|attempt_start_leader_count"]
-                        subprocess.run([*ssh,ip,shlex.join(cmd)],stdout=f,stderr=f)
-                        subprocess.run([*ssh,ip,"sudo journalctl --no-pager -u "+tag+" -n 160"],stdout=f,stderr=f)
-                parallel(stop,ips)
+                        stopped = remote(ip, "systemctl", "--user", "stop", tag, check=False, stdout=f, stderr=f)
+                        log = homes[ip] + "/stock-agave/" + tag + ".log"
+                        remote(ip, "grep", "-E", "--",
+                               r"Unable to produce window|block_creation_loop.*new fork|new root [0-9]+$|consensus_pool_generated_certs|attempt_start_leader_count",
+                               log, check=False, stdout=f, stderr=f)
+                        remote(ip, "tail", "-n", "160", "--", log, check=False, stdout=f, stderr=f)
+                    return stopped.returncode == 0
+                stops = parallel(stop,ips)
+            if collected and not (dest/"summary.json").exists() and (dest/"window.json").is_file():
+                try:
+                    # A retry may still have a local window from an earlier ledger.
+                    current = remote(client, "test", "-f", root + tag + "/window.json", check=False)
+                    if current.returncode == 0:
+                        if not stops[0]:
+                            raise ValueError("could not stop the ingress validator before recounting")
+                        ingress = ips[0]
+                        recount(remote, ingress, homes[ingress] + "/stock-agave/", tag, dest,
+                                args.genesis / "keys/payers.json")
+                except (OSError, subprocess.SubprocessError, ValueError, KeyError) as error:
+                    detail = getattr(error, "stderr", None) or str(error)
+                    (dest/"recount-error.txt").write_text(f"{detail}\n")
             if (dest/"summary.json").is_file():
                 print(dest.name,(dest/"summary.json").read_text(),flush=True)
             else:

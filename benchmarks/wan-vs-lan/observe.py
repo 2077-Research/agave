@@ -225,7 +225,7 @@ def count_finalized_blocks(url, start_root, end_root, payers):
     return counts
 
 
-def finish(out,counts,lo,hi,client_cleanup_timeout):
+def finish(out,counts,lo,hi,client_cleanup_timeout,*,count_source="rpc"):
     elapsed = (hi[0]-lo[0])/1e9
     roots=json.loads((out/"roots.json").read_text())
     samples=json.loads((out/"samples.json").read_text())
@@ -240,6 +240,7 @@ def finish(out,counts,lo,hi,client_cleanup_timeout):
         failed_transfers=sum(b["failed"] for b in counts),dispatch_samples=len(work),
         sample_errors=sum("err" in r for r in work),rpc_errors=len(errors),
         reported_quic_sends_full_run=sum(map(int,sent)),client_cleanup_timeout=client_cleanup_timeout,
+        count_source=count_source,
         rpc_poll_interval_ms=quantiles([(b-a)/1e6 for a,b in zip(timing,timing[1:])]))
     result["successful_finalized_tps"]=result["successful_transfers"]/elapsed
     for stage in ("confirmed","finalized"):
@@ -247,7 +248,10 @@ def finish(out,counts,lo,hi,client_cleanup_timeout):
         result[stage+"_ms"] = quantiles([(r[key]-r["sent_ns"])/1e6 for r in work if key in r])
     if not work:
         result["measurement_status"]="no sampled dispatch in window"
-    save(out/"summary.json",result)
+    summary = out / "summary.json"
+    pending_summary = summary.with_suffix(".json.tmp")
+    save(pending_summary, result)
+    pending_summary.replace(summary)
     print(json.dumps(result),flush=True)
 
 
