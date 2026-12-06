@@ -6,7 +6,17 @@ Certified offers travel separately. The LAN source sidecar can publish from a va
 
 Fixed cadence uses the configured number of LAN blocks per checkpoint. In age mode, the LAN sends certified one-block offers. The WAN leader groups locally ready offers into a contiguous range of at most the configured size, or proposes a shorter ready range when its oldest offer reaches the age limit. Takeover still requires the existing stall certificate for the exact hard head.
 
+Checkpoint replay wakes the scheduled WAN leader while its native block is open. Once the native parent is confirmed and the slot has started, the leader can complete that block early with the checkpoint. The existing selection and admission rules apply at completion, including takeover priority for the exact hard head. A sealed block stays immutable, and a later offer can use the next eligible native slot.
+
+The offer receiver returns the offered block ID once it retains the offer or finds an exact duplicate. At capacity it returns a retry response, so the sender keeps its cursor on the same offer. A receiver that has advanced reports its hard source head separately. The sender can resume from that head when it recognizes the exact boundary in its local publication chain.
+
+## Early proposal regression
+
+In three seeded loopback cutoffs with a 12-second stall window, voter 0 repaired the offer after the cut and carried it at native slot 20. Voter 4 was the only direct recipient and its next leader slot was 44. The matching proposal entered block assembly 152, 223, and 116 ms before its ordinary local block timeout. Both clients preserved the hard checkpoint and verified the recovery transfer in all three trials. Verified takeover took 13.16, 13.25, and 13.35 seconds from the cut.
+
 ## Loopback results
+
+The measurements below are from the original paired delivery evaluation.
 
 With seed 2077 and a 12-second stall window, voter 4 was the sole direct recipient of the trailing checkpoint offer in both trials. Voter 1 fetched the offer after the cut and finalized it at native slot 18. Voter 4's next turn was slot 44. Verified takeover took 13.17 and 13.28 seconds from the cut. The two clients verified execution in the first recovery successor at 13.66 and 13.79 seconds. All five WAN voters converged to that successor in each trial. The previous isolated-offer fixture observed a 22.48-second takeover when voter 4 carried the checkpoint in its own slot-52 window. [Prior isolated trial](README.md)
 
@@ -43,7 +53,7 @@ python3 "$package/handover.py" "$work/offer-repair-seeded" \
     --uncoordinated --race-seal --offer-voter 4 --repair-offers --stall-ms 12000 --seed 2077 --trials 2
 python3 "$package/handover.py" "$work/combined" \
     --uncoordinated --race-seal --offer-voter 4 --repair-offers --transport paired --publish-events \
-    --stall-ms 12000 --seed 2077 --trials 1
+    --require-early-proposal --stall-ms 12000 --seed 2077 --trials 1
 python3 "$package/handover.py" "$work/paired" \
     --transport paired --repair-offers --site-bps 100000000 --seed 2077 --stall-ms 2000 --trials 2
 python3 "$package/handover.py" "$work/turbine" \

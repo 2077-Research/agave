@@ -105,6 +105,7 @@ def main():
     parser.add_argument("--race-seal", action="store_true")
     parser.add_argument("--offer-voter", type=int, choices=range(5))
     parser.add_argument("--repair-offers", action="store_true")
+    parser.add_argument("--require-early-proposal", action="store_true")
     parser.add_argument("--transport", choices=("turbine", "paired"), default="turbine")
     parser.add_argument("--drop-pair", type=int)
     parser.add_argument("--site-bps", type=int, default=0)
@@ -119,6 +120,8 @@ def main():
         parser.error("--race-seal requires --uncoordinated")
     if args.offer_voter is not None and not args.race_seal:
         parser.error("--offer-voter requires --race-seal")
+    if args.require_early_proposal and (not args.repair_offers or args.offer_voter is None):
+        parser.error("--require-early-proposal requires offer repair and an isolated offer")
     args.output.mkdir()
     tools = (PROOF, TOOLS / "collision/agave-validator")
     hashes = {}
@@ -143,6 +146,8 @@ def main():
                 cmd.extend(["--offer-voter", str(args.offer_voter)])
             if args.repair_offers:
                 cmd.append("--repair-offers")
+            if args.require_early_proposal:
+                cmd.append("--require-early-proposal")
             cmd.extend(["--transport", args.transport, "--site-bps", str(args.site_bps)])
             if args.drop_pair is not None:
                 cmd.extend(["--drop-pair", str(args.drop_pair)])

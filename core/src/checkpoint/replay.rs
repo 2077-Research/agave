@@ -47,6 +47,7 @@ impl SourceReplay {
         replay: Arc<PrimaryReplay>,
         custody: Arc<Custody>,
         recovery: bool,
+        proposal_update: Sender<()>,
     ) -> Result<Self> {
         let temp = tempfile::Builder::new()
             .prefix("unrooted-")
@@ -67,6 +68,7 @@ impl SourceReplay {
                     speculative,
                     recovery,
                     jobs,
+                    proposal_update,
                     pool: ReplayVerificationWorkerPool::new(
                         thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::MIN),
                     ),
@@ -144,6 +146,7 @@ struct Worker {
     pool: ReplayVerificationWorkerPool,
     recovery: bool,
     jobs: Arc<Mutex<BTreeMap<Key, State>>>,
+    proposal_update: Sender<()>,
 }
 impl Worker {
     fn run(&mut self, requests: Receiver<()>, finality: Arc<Mutex<Option<(Block, bool)>>>) {
@@ -236,6 +239,7 @@ impl Worker {
                         *state = State::Ready(id, bank);
                         #[cfg(feature = "handover-test")]
                         stream::trace_pair("ready", id, key.0);
+                        let _ = self.proposal_update.try_send(());
                         if let Some(children) = waiting.remove(&id) {
                             resumed.extend(children);
                         }

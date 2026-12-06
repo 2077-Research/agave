@@ -1,5 +1,5 @@
 //! Direct demo transport for certified Agave source blocks.
-use super::{Batch, Cadence, PrimaryBlock, Replica, stream};
+use super::{Batch, Cadence, OfferDecision, PrimaryBlock, Replica, stream};
 use agave_votor_messages::consensus_message::Block;
 use anyhow::{Context, Result, ensure};
 use solana_entry::block_component::{
@@ -92,7 +92,12 @@ fn read_frame_limit(stream: &mut TcpStream, limit: usize) -> Result<Vec<u8>> {
 // A relayed seal carries only the bounded native certificate and the range.
 const MAX_SEAL: usize = 64 * 1024;
 
-fn receive_offer(replica: &Replica, parent: Block, raw: Vec<u8>, event: &str) -> Result<Block> {
+fn receive_offer(
+    replica: &Replica,
+    parent: Block,
+    raw: Vec<u8>,
+    event: &str,
+) -> Result<(Block, OfferDecision)> {
     ensure!(raw.len() <= MAX_SEAL, "oversized compact checkpoint");
     let seal = stream::Seal::decode(&raw)?.context("expected compact source seal")?;
     ensure!(
@@ -100,10 +105,53 @@ fn receive_offer(replica: &Replica, parent: Block, raw: Vec<u8>, event: &str) ->
         "adaptive cadence requires one-block offers"
     );
     seal.tip(parent, &replica.replay.lock().unwrap())?;
-    if replica.offer(parent, seal.last, Arc::new(raw)) || event == "offered" {
+    let decision = replica.offer(parent, seal.last, Arc::new(raw));
+    if decision == OfferDecision::Retained || (event == "offered" && decision == OfferDecision::Known)
+    {
         stream::trace_pair(event, seal.last, parent);
     }
-    Ok(seal.last)
+    Ok((seal.last, decision))
+}
+
+#[derive(Debug, PartialEq, Eq, wincode::SchemaRead, wincode::SchemaWrite)]
+enum DeclinedOffer {
+    Busy,
+    Superseded(Block),
+    Closed,
+}
+
+// Successful replies retain the existing 40-byte block ID format. An offer
+// always ends after its parent, so a zero block can mark a refusal.
+const DECLINED_OFFER: [u8; 40] = [0; 40];
+
+fn reply_to_offer(mut reply: impl Write, tip: Block, decision: OfferDecision) -> Result<()> {
+    let declined = match decision {
+        OfferDecision::Retained | OfferDecision::Known => {
+            reply.write_all(&wincode::serialize(&tip)?)?;
+            return Ok(());
+        }
+        OfferDecision::Busy => DeclinedOffer::Busy,
+        OfferDecision::Superseded(head) => DeclinedOffer::Superseded(head),
+        OfferDecision::Closed => DeclinedOffer::Closed,
+    };
+    let bytes = wincode::serialize(&declined)?;
+    reply.write_all(&DECLINED_OFFER)?;
+    reply.write_all(&[bytes.len().try_into()?])?;
+    reply.write_all(&bytes)?;
+    Ok(())
+}
+
+fn read_offer_reply(mut reply: impl Read) -> Result<std::result::Result<Block, DeclinedOffer>> {
+    let mut prefix = [0; 40];
+    reply.read_exact(&mut prefix)?;
+    if prefix != DECLINED_OFFER {
+        return Ok(Ok(wincode::deserialize_exact(&prefix)?));
+    }
+    let mut len = [0];
+    reply.read_exact(&mut len)?;
+    let mut bytes = vec![0; usize::from(len[0])];
+    reply.read_exact(&mut bytes)?;
+    Ok(Err(wincode::deserialize_exact(&bytes)?))
 }
 
 fn repair_offers(replica: &Arc<Replica>, listen: SocketAddr, peers: Vec<SocketAddr>) -> Result<()> {
@@ -528,11 +576,45 @@ pub fn push(peer: SocketAddr, dir: PathBuf, head: Block) {
     push_inner(peer, dir, head, None);
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum OfferProgress {
+    Advance(Block),
+    Retry,
+    Stop,
+}
+
+fn offer_progress(
+    reply: impl Read,
+    dir: &Path,
+    head: Block,
+    tip_slot: u64,
+    tip: Option<Block>,
+) -> Result<OfferProgress> {
+    Ok(match read_offer_reply(reply)? {
+        Ok(next) => {
+            ensure!(
+                next.slot == tip_slot && tip.is_none_or(|id| id == next),
+                "unacknowledged checkpoint"
+            );
+            OfferProgress::Advance(next)
+        }
+        Err(DeclinedOffer::Superseded(resume))
+            if resume.slot > head.slot && (tip == Some(resume) || path(dir, resume).is_file()) =>
+        {
+            // The receiver supplied its hard source head. Resume only from an
+            // exact boundary in the local publication chain.
+            OfferProgress::Advance(resume)
+        }
+        Err(DeclinedOffer::Closed) => OfferProgress::Stop,
+        Err(DeclinedOffer::Busy | DeclinedOffer::Superseded(_)) => OfferProgress::Retry,
+    })
+}
+
 fn push_inner(peer: SocketAddr, dir: PathBuf, mut head: Block, wake: Option<Arc<OfferWake>>) {
     thread::spawn(move || {
         loop {
             let before = wake.as_deref().map(|(value, _)| *value.lock().unwrap());
-            let once = || -> Result<Block> {
+            let once = || -> Result<OfferProgress> {
                 let raw = fs::read(path(&dir, head))?;
                 let (last,slot) = if let Some(seal) = super::stream::Seal::decode(&raw)? {
                     (Some(seal.last),seal.last.slot)
@@ -543,17 +625,11 @@ fn push_inner(peer: SocketAddr, dir: PathBuf, mut head: Block, wake: Option<Arc<
                 let mut s = connect(peer)?;
                 s.write_all(&wincode::serialize(&head)?)?;
                 write_frame(&mut s, &raw)?;
-                let mut reply = [0; 40];
-                s.read_exact(&mut reply)?;
-                let next: Block = wincode::deserialize_exact(&reply)?;
-                ensure!(
-                    next.slot == slot && last.is_none_or(|id|id==next),
-                    "unacknowledged checkpoint"
-                );
-                Ok(next)
+                offer_progress(s, &dir, head, slot, last)
             };
             match once() {
-                Ok(next) => head = next,
+                Ok(OfferProgress::Advance(next)) => head = next,
+                Ok(OfferProgress::Stop) => break,
                 Err(error)
                     if error
                         .downcast_ref::<std::io::Error>()
@@ -569,7 +645,7 @@ fn push_inner(peer: SocketAddr, dir: PathBuf, mut head: Block, wake: Option<Arc<
                         )
                         .unwrap();
                 }
-                Err(_) => thread::sleep(Duration::from_millis(100)),
+                Ok(OfferProgress::Retry) | Err(_) => thread::sleep(Duration::from_millis(100)),
             }
         }
     });
@@ -608,6 +684,7 @@ pub fn configured_replica() -> Option<std::sync::Arc<crate::validator::Checkpoin
         if let Some(custody) = &replica.custody {
             let source = super::replay::SourceReplay::start(
                 &dir, replica.replay.lock().unwrap().clone(), custody.clone(), replica.control.is_some(),
+                replica.proposal_update.clone(),
             )?;
             let history = replica.history.lock().unwrap();
             if let Some(root) = history.root {
@@ -633,7 +710,7 @@ pub fn configured_replica() -> Option<std::sync::Arc<crate::validator::Checkpoin
             let mut parent = [0; 40];
             s.read_exact(&mut parent)?;
             let parent: Block = wincode::deserialize_exact(&parent)?;
-            let next = if inbox.custody.is_some() {
+            let (tip, decision) = if inbox.custody.is_some() {
                 let raw = read_frame_limit(s, MAX_SEAL)?;
                 #[cfg(feature = "handover-test")]
                 if let Some(path) = &seal_limit {
@@ -655,11 +732,9 @@ pub fn configured_replica() -> Option<std::sync::Arc<crate::validator::Checkpoin
                     .unwrap()
                     .verify(parent, wincode::deserialize_exact(&raw)?)?;
                 let last = checked.blocks.last().context("empty checkpoint")?.0;
-                inbox.offer(parent, last, Arc::new(raw));
-                last
+                (last, inbox.offer(parent, last, Arc::new(raw)))
             };
-            s.write_all(&wincode::serialize(&next)?)?;
-            Ok(())
+            reply_to_offer(s, tip, decision)
         })?;
         if replica.control.is_some() {
             let receiver = replica.clone();
@@ -727,4 +802,85 @@ pub fn configured_replica() -> Option<std::sync::Arc<crate::validator::Checkpoin
         }
         Ok(replica)
     }))
+}
+
+#[cfg(test)]
+mod offer_tests {
+    use {super::*, crate::checkpoint::{MAX_OFFERS_PER_PARENT, PrimaryReplay}};
+
+    #[test]
+    fn full_offer_cache_keeps_the_sender_on_the_same_checkpoint() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let genesis = solana_ledger::genesis_utils::create_genesis_config(100_000_000);
+        let genesis_path = dir.path().join("genesis");
+        solana_ledger::blockstore::create_new_ledger(
+            &genesis_path,
+            &genesis.genesis_config,
+            solana_genesis_utils::MAX_GENESIS_ARCHIVE_UNPACKED_SIZE,
+            Default::default(),
+        )?;
+        let replay = PrimaryReplay::from_genesis(&genesis_path, &dir.path().join("replay"))?;
+        let wan = Arc::new(Blockstore::open(&dir.path().join("wan"))?);
+        let replica = Replica::new(1, wan, dir.path().join("custody"), replay)?;
+        let parent = replica.replay.lock().unwrap().anchor();
+        let tip = Block::new_unique(parent.slot + 1);
+        for index in 0..MAX_OFFERS_PER_PARENT {
+            assert_eq!(
+                replica.offer(parent, tip, Arc::new(vec![index as u8])),
+                OfferDecision::Retained
+            );
+        }
+        let offer = Arc::new(vec![u8::MAX]);
+        let decision = replica.offer(parent, tip, offer.clone());
+        assert_eq!(decision, OfferDecision::Busy);
+        let mut reply = Vec::new();
+        reply_to_offer(&mut reply, tip, decision)?;
+        assert_eq!(
+            offer_progress(reply.as_slice(), dir.path(), parent, tip.slot, Some(tip))?,
+            OfferProgress::Retry
+        );
+
+        assert_eq!(
+            replica.offer(parent, tip, Arc::new(vec![0])),
+            OfferDecision::Known
+        );
+        replica
+            .offers
+            .lock()
+            .unwrap()
+            .get_mut(&parent)
+            .unwrap()
+            .remove(0);
+        let decision = replica.offer(parent, tip, offer.clone());
+        assert_eq!(decision, OfferDecision::Retained);
+        assert_eq!(replica.offer(parent, tip, offer), OfferDecision::Known);
+        reply.clear();
+        reply_to_offer(&mut reply, tip, decision)?;
+        assert_eq!(reply, wincode::serialize(&tip)?);
+        assert_eq!(
+            offer_progress(reply.as_slice(), dir.path(), parent, tip.slot, Some(tip))?,
+            OfferProgress::Advance(tip)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn superseded_offer_resumes_only_at_a_known_publication_boundary() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let parent = Block::new_unique(1);
+        let tip = Block::new_unique(2);
+        let current = Block::new_unique(4);
+        let mut reply = Vec::new();
+        reply_to_offer(&mut reply, tip, OfferDecision::Superseded(current))?;
+        assert_eq!(
+            offer_progress(reply.as_slice(), dir.path(), parent, tip.slot, Some(tip))?,
+            OfferProgress::Retry
+        );
+        fs::write(path(dir.path(), current), [])?;
+        assert_eq!(
+            offer_progress(reply.as_slice(), dir.path(), parent, tip.slot, Some(tip))?,
+            OfferProgress::Advance(current)
+        );
+        Ok(())
+    }
 }

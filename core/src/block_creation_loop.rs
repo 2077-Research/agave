@@ -758,7 +758,7 @@ fn produce_window(
     Ok(())
 }
 
-/// Records incoming transactions until we reach the block timeout.
+/// Records incoming transactions until the block timeout or an eligible WAN checkpoint.
 /// Afterwards:
 /// - Shutdown the record receiver
 /// - Clear any inflight records
@@ -775,6 +775,16 @@ fn record_and_complete_block(
     block_timeout: Duration,
 ) -> Result<(), PohRecorderError> {
     let mut accumulated_txs = vec![];
+    let checkpoint_policy = ctx.poh_recorder.read().unwrap().bank().and_then(|bank| {
+        bank.rc
+            .checkpoints
+            .get()
+            .filter(|policy| bank_slot >= policy.activation_slot())
+            .cloned()
+    });
+    let checkpoint_updates = checkpoint_policy
+        .as_ref()
+        .map_or_else(crossbeam_channel::never, |policy| policy.proposal_updates());
     let window_has_moved_on = loop {
         if ctx.exit.load(Ordering::Relaxed) {
             return Err(PohRecorderError::ChannelDisconnected);
@@ -787,7 +797,7 @@ fn record_and_complete_block(
 
         // Don't timeout until we've received ParentReady.
         let block_time_left = time_left(*block_timer, block_timeout);
-        let select_timeout = if block_time_left.is_zero() {
+        let mut select_timeout = if block_time_left.is_zero() {
             if optimistic_parent.is_none() {
                 // Happy path. We've reached the block timeout and have received
                 // ParentReady, so we can proceed to complete the block.
@@ -808,6 +818,41 @@ fn record_and_complete_block(
         } else {
             block_time_left
         };
+
+        // ParentReady must resolve the actual native parent first. A ready
+        // checkpoint can complete this bank early within its scheduled slot.
+        if let Some(policy) = &checkpoint_policy
+            && optimistic_parent.is_none()
+            && let Some(bank) = ctx.poh_recorder.read().unwrap().bank()
+            && let Some(block_id) = bank.parent_block_id()
+        {
+            let slot_start = Duration::from_nanos_u128(bank.ns_per_slot_at_slot(bank_slot))
+                .saturating_mul(leader_slot_index(bank_slot) as u32);
+            let until_slot_start = time_left(*block_timer, slot_start);
+            let parent = Block {
+                slot: bank.parent_slot(),
+                block_id,
+            };
+            if !until_slot_start.is_zero() {
+                select_timeout = select_timeout.min(until_slot_start);
+            } else if let Some(delay) = policy.checkpoint_delay(parent) {
+                if delay.is_zero() {
+                    let remaining = time_left(*block_timer, block_timeout);
+                    if !remaining.is_zero() && crate::checkpoint::stream::trace_enabled() {
+                        let deadline =
+                            SystemTime::now().duration_since(UNIX_EPOCH).unwrap() + remaining;
+                        eprintln!(
+                            "WAN_EARLY_CLOSE {bank_slot} {} {} {}",
+                            parent.slot,
+                            parent.block_id,
+                            deadline.as_nanos()
+                        );
+                    }
+                    break false;
+                }
+                select_timeout = select_timeout.min(delay);
+            }
+        }
 
         select_biased! {
             recv(ctx.leader_window_info_receiver) -> msg => {
@@ -838,6 +883,7 @@ fn record_and_complete_block(
                     record.transactions,
                 )?;
             },
+            recv(checkpoint_updates) -> _ => {},
             default(select_timeout) => {},
         }
     };

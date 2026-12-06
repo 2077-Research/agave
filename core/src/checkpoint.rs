@@ -27,6 +27,7 @@ use {
         io::Write,
         path::PathBuf,
         sync::{Arc, Mutex},
+        time::{Duration, Instant},
     },
     wincode::{SchemaRead, SchemaWrite},
 };
@@ -124,16 +125,31 @@ struct History {
 const MAX_OFFER_PARENTS: usize = 256;
 const MAX_OFFERS_PER_PARENT: usize = 8;
 
+#[derive(Debug, PartialEq, Eq)]
+enum OfferDecision {
+    Retained,
+    Known,
+    Busy,
+    Superseded(Block),
+    Closed,
+}
+
 #[derive(Clone)]
 struct Offer {
     last: Block,
     bytes: Arc<Vec<u8>>,
-    received: std::time::Instant,
+    received: Instant,
 }
 
 struct Cadence {
     blocks: u32,
-    age: std::time::Duration,
+    age: Duration,
+}
+
+enum Checkpoint {
+    Waiting,
+    Holding(Duration),
+    Ready(Arc<Vec<u8>>),
 }
 
 pub struct Replica {
@@ -150,6 +166,8 @@ pub struct Replica {
     sends: Mutex<indexmap::IndexMap<solana_signature::Signature, Arc<Vec<u8>>>>,
     offers: Mutex<BTreeMap<Block, Vec<Offer>>>,
     cadence: Option<Cadence>,
+    proposal_update: crossbeam_channel::Sender<()>,
+    proposal_updates: crossbeam_channel::Receiver<()>,
 }
 impl fmt::Debug for Replica {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -166,6 +184,7 @@ impl Replica {
         replay: PrimaryReplay,
     ) -> Result<Self> {
         fs::create_dir_all(&dir)?;
+        let (proposal_update, proposal_updates) = crossbeam_channel::bounded(1);
         Ok(Self {
             start,
             wan,
@@ -180,6 +199,8 @@ impl Replica {
             history: Mutex::default(),
             offers: Mutex::default(),
             cadence: None,
+            proposal_update,
+            proposal_updates,
         })
     }
     pub fn submit_send(&self, parent: Block, wire: Vec<u8>) -> Result<()> {
@@ -205,35 +226,35 @@ impl Replica {
         }
         Ok(())
     }
-    fn offer(&self, parent: Block, last: Block, bytes: Arc<Vec<u8>>) -> bool {
+    fn offer(&self, parent: Block, last: Block, bytes: Arc<Vec<u8>>) -> OfferDecision {
         let history = self.history.lock().unwrap();
         let mut hard = self.replay.lock().unwrap().anchor();
         if let Some(root) = history.root {
             let state = history.blocks[&root];
-            if state.recovering
-                || parent.slot < state.head.slot
-                || (parent.slot == state.head.slot && parent != state.head)
-            {
-                return false;
+            if state.recovering {
+                return OfferDecision::Closed;
             }
             hard = state.head;
+        }
+        if parent.slot < hard.slot || (parent.slot == hard.slot && parent != hard) {
+            return OfferDecision::Superseded(hard);
         }
         let mut offers = self.offers.lock().unwrap();
         // Future offers cannot use the space reserved for the current hard head.
         let capacity = MAX_OFFER_PARENTS - usize::from(parent != hard);
         if !offers.contains_key(&parent) && offers.len() >= capacity {
-            return false;
+            return OfferDecision::Busy;
         }
         let candidates = offers.entry(parent).or_default();
         if candidates.iter().any(|offer| offer.bytes == bytes) {
-            return false;
+            return OfferDecision::Known;
         }
         if candidates.len() == MAX_OFFERS_PER_PARENT {
             if let Some(source) = &self.source {
                 candidates.retain(|offer| !source.forget_invalid(parent, &offer.bytes));
             }
             if candidates.len() == MAX_OFFERS_PER_PARENT {
-                return false;
+                return OfferDecision::Busy;
             }
         }
         if let Some(source) = &self.source {
@@ -245,10 +266,13 @@ impl Replica {
             Offer {
                 last,
                 bytes,
-                received: std::time::Instant::now(),
+                received: Instant::now(),
             },
         );
-        true
+        if self.source.is_none() {
+            let _ = self.proposal_update.try_send(());
+        }
+        OfferDecision::Retained
     }
 
     fn ready_offer(&self, parent: Block) -> Option<Offer> {
@@ -265,10 +289,12 @@ impl Replica {
             })
     }
 
-    fn checkpoint(&self, parent: Block) -> Option<Arc<Vec<u8>>> {
-        let first = self.ready_offer(parent)?;
+    fn checkpoint(&self, parent: Block) -> Checkpoint {
+        let Some(first) = self.ready_offer(parent) else {
+            return Checkpoint::Waiting;
+        };
         let Some(cadence) = &self.cadence else {
-            return Some(first.bytes);
+            return Checkpoint::Ready(first.bytes);
         };
         // One-block offers let any leader form a contiguous batch from the
         // actual parent, independent of earlier leaders' batch sizes.
@@ -281,20 +307,30 @@ impl Replica {
             last = next;
             count += 1;
         }
-        if count < cadence.blocks && first.received.elapsed() < cadence.age {
-            return None;
+        let remaining = cadence.age.saturating_sub(first.received.elapsed());
+        if count < cadence.blocks && !remaining.is_zero() {
+            return Checkpoint::Holding(remaining);
         }
         if count == 1 {
-            return Some(first.bytes);
+            return Checkpoint::Ready(first.bytes);
         }
-        let mut seal = stream::Seal::decode(&last.bytes).ok().flatten()?;
+        let Ok(Some(mut seal)) = stream::Seal::decode(&last.bytes) else {
+            return Checkpoint::Waiting;
+        };
         seal.parent = parent;
         seal.count = count;
-        // Each component has replayed locally. The merged range still goes
-        // through the ordinary checkpoint gate before a local native vote.
-        let wire = seal.encode().ok()?;
-        let _ = self.source.as_ref()?.request(parent, &wire, None);
-        Some(Arc::new(wire))
+        if let (Some(source), Ok(wire)) = (&self.source, seal.encode())
+            && source.request(parent, &wire, None).is_ok()
+        {
+            return Checkpoint::Ready(Arc::new(wire));
+        }
+        // The age limit has made the first replayed block eligible even if
+        // source replay is still preparing the larger range.
+        if remaining.is_zero() {
+            Checkpoint::Ready(first.bytes)
+        } else {
+            Checkpoint::Holding(remaining)
+        }
     }
 
     fn offer_parents(&self) -> Vec<Block> {
@@ -313,7 +349,12 @@ impl Replica {
         parents
     }
     fn admit(&self, block: Block) -> Result<()> {
-        self.admit_locked(block, &mut self.history.lock().unwrap())
+        let mut history = self.history.lock().unwrap();
+        if !history.blocks.contains_key(&block) {
+            self.admit_locked(block, &mut history)?;
+            let _ = self.proposal_update.try_send(());
+        }
+        Ok(())
     }
 
     fn admit_locked(&self, block: Block, history: &mut History) -> Result<()> {
@@ -662,6 +703,26 @@ impl Replica {
     }
 }
 impl CheckpointPolicy for Replica {
+    fn checkpoint_delay(&self, parent: Block) -> Option<Duration> {
+        let history = self.history.lock().unwrap();
+        let head = if parent.slot < self.start {
+            self.replay.lock().unwrap().anchor()
+        } else {
+            let state = history.blocks.get(&parent)?;
+            if state.recovering {
+                return None;
+            }
+            state.head
+        };
+        match self.checkpoint(head) {
+            Checkpoint::Waiting => None,
+            Checkpoint::Holding(delay) => Some(delay),
+            Checkpoint::Ready(_) => Some(Duration::ZERO),
+        }
+    }
+    fn proposal_updates(&self) -> crossbeam_channel::Receiver<()> {
+        self.proposal_updates.clone()
+    }
     fn admission_updates(&self) -> crossbeam_channel::Receiver<()> {
         self.custody
             .as_ref()
@@ -700,7 +761,10 @@ impl CheckpointPolicy for Replica {
                 return control::wrap(&normal, control::ENTER, &key(head), &cert);
             }
         }
-        let offer = self.checkpoint(head);
+        let offer = match self.checkpoint(head) {
+            Checkpoint::Ready(bytes) => Some(bytes),
+            _ => None,
+        };
         if stream::trace_enabled()
             && let Some(wire) = &offer
             && let Ok(Some(seal)) = stream::Seal::decode(wire)
@@ -717,6 +781,8 @@ impl CheckpointPolicy for Replica {
     fn finalized(&self, block: Block) {
         if let Err(e) = self.apply_finalized(block) {
             error!("cannot apply finalized recovery state at {block:?}: {e:#}");
+        } else {
+            let _ = self.proposal_update.try_send(());
         }
     }
     fn protect(&self, block: Block) -> bool {

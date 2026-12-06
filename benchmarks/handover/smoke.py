@@ -178,7 +178,26 @@ def verify_offer_repair(directory, proof, origin, cut):
     leader = schedule.get(carrier)
     if leader is None or leader == origin or carrier >= last or leader not in repaired:
         raise RuntimeError(f"carrier {carrier} did not use repaired offer before voter {origin}'s next slot {last}")
-    return dict(carrier_slot=carrier, carrier_id=block_id, leader=leader, origin_next_slot=last)
+    result = dict(carrier_slot=carrier, carrier_id=block_id, leader=leader, origin_next_slot=last)
+    log = directory/"wan"/str(leader)/"validator.log"
+    rows = [row for row in events(log) if row["block"] == target and row["time"] >= cut]
+    ready = min((row["time"] for row in rows if row["event"] == "ready"), default=None)
+    if ready is None:
+        return result
+    for line in log.read_text(errors="replace").splitlines():
+        if not line.startswith("WAN_EARLY_CLOSE "):
+            continue
+        _, slot, parent, parent_id, deadline = line.split()
+        if int(slot) != carrier:
+            continue
+        proposal = min((row["time"] for row in rows if row["event"] == "checkpoint-proposed"
+                        and row["related"] == (int(parent), parent_id)
+                        and ready <= row["time"] < int(deadline)), default=None)
+        if proposal is not None:
+            result["proposed_before_timeout"] = True
+            result["proposal_lead_ms"] = (int(deadline) - proposal) / 1e6
+            break
+    return result
 
 
 async def run(args):
@@ -202,6 +221,8 @@ async def run(args):
         raise ValueError("--race-seal requires --uncoordinated")
     if args.offer_voter is not None and not args.race_seal:
         raise ValueError("--offer-voter requires --race-seal")
+    if args.require_early_proposal and (not args.repair_offers or args.offer_voter is None):
+        raise ValueError("--require-early-proposal requires offer repair and an isolated offer")
     if args.repair_offers and not args.batch:
         raise ValueError("--repair-offers requires checkpoints")
     if args.site_bps < 0 or (args.site_bps and not args.batch):
@@ -423,6 +444,8 @@ async def run(args):
                     if args.repair_offers and args.offer_voter is not None:
                         evidence["offer_repair"] = verify_offer_repair(
                             args.directory, proof, args.offer_voter, fault_times["cut_unix_ns"])
+                        if args.require_early_proposal and not evidence["offer_repair"].get("proposed_before_timeout"):
+                            raise RuntimeError("the repaired checkpoint was not proposed before its native block timeout")
                 (args.output/"handover.json").write_text(json.dumps(evidence,indent=2)+"\n")
             if args.transport == "paired":
                 from turbine_smoke import events
@@ -527,6 +550,8 @@ if __name__=="__main__":
     parser.add_argument("--restart",action="store_true")
     parser.add_argument("--offline-voter",action="store_true",help="stop WAN voter 3 during both recovery payments")
     parser.add_argument("--repair-offers",action="store_true",help="allow WAN peers to serve certified checkpoint offers")
+    parser.add_argument("--require-early-proposal",action="store_true",
+                        help="verify that the repaired offer entered its native proposal before the block timeout")
     parser.add_argument("--transport",choices=("turbine","paired"),default="turbine")
     parser.add_argument("--drop-pair",type=int,help="disable direct originals for this WAN voter and verify peer repair")
     parser.add_argument("--site-bps",type=int,default=0,help="shared loopback egress cap for original payloads")

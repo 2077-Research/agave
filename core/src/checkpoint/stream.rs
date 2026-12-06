@@ -354,7 +354,7 @@ pub fn trace(event: &str, id: Block) {
 pub fn trace_pair(event: &str, id: Block, related: Block) {
     trace_event(event, id, Some(related))
 }
-pub(super) fn trace_enabled() -> bool {
+pub(crate) fn trace_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var_os("AGAVE_STREAM_TRACE").is_some())
 }
