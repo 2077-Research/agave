@@ -11,6 +11,7 @@ pub mod admin_rpc_post_init;
 pub mod banking_channels;
 pub mod banking_stage;
 pub(crate) mod block_creation_loop;
+pub mod checkpoint;
 pub mod commitment_service;
 pub mod completed_data_sets_service;
 pub mod consensus;

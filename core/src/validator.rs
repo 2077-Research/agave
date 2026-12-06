@@ -315,7 +315,15 @@ pub struct ValidatorLogConfig {
     pub logrotate_flag: Arc<AtomicBool>,
 }
 
+pub type CheckpointFactory = dyn Fn(
+        Arc<Blockstore>,
+        &Bank,
+    ) -> anyhow::Result<Arc<dyn solana_runtime::checkpoint::CheckpointPolicy>>
+    + Send
+    + Sync;
+
 pub struct ValidatorConfig {
+    pub checkpoints: Option<Arc<CheckpointFactory>>,
     /// Log messages go to `stderr` if `None`
     pub log_config: Option<ValidatorLogConfig>,
     pub expected_genesis_hash: Option<Hash>,
@@ -399,6 +407,7 @@ pub struct ValidatorConfig {
 impl ValidatorConfig {
     pub fn default_for_test() -> Self {
         Self {
+            checkpoints: None,
             log_config: None,
             expected_genesis_hash: None,
             expected_bank_hash: None,
@@ -942,6 +951,15 @@ impl Validator {
                 .then(|| dependency_tracker.clone()),
         )
         .map_err(ValidatorError::Other)?;
+
+        if let Some(factory) = &config.checkpoints {
+            let bank = bank_forks.read().unwrap().root_bank();
+            let policy = factory(blockstore.clone(), &bank)
+                .map_err(|err| ValidatorError::Other(format!("checkpoint startup: {err:#}")))?;
+            bank.rc.checkpoints.set(policy).map_err(|_| {
+                ValidatorError::Other("checkpoint policy already installed".to_string())
+            })?;
+        }
 
         let (replay_wakeup_sender, replay_wakeup_receiver) =
             bounded(SHRED_PROGRESS_SIGNAL_CHANNEL_CAPACITY);

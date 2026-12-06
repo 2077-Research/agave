@@ -1,7 +1,7 @@
 use {
     crate::blockstore_db::{default_num_compaction_threads, default_num_flush_threads},
     rocksdb::{DBCompressionType as RocksCompressionType, DBRecoveryMode},
-    std::num::NonZeroUsize,
+    std::{num::NonZeroUsize, path::PathBuf},
 };
 
 /// The subdirectory under ledger directory where the Blockstore lives
@@ -50,6 +50,8 @@ pub enum AccessType {
     /// Read only access; multiple processes can obtain ReadOnly access.
     /// ReadOnly instance gets a static view of the database at creation time.
     ReadOnly,
+    /// Follow a live primary. Each reader needs its own directory for RocksDB's secondary files.
+    Secondary(PathBuf),
 }
 
 #[derive(Debug, Clone, PartialEq)]

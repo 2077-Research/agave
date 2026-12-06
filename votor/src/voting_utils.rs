@@ -223,9 +223,23 @@ pub fn generate_vote_tx(
     };
 
     let vote_payload_to_sign = get_vote_payload_to_sign(vote, shred_version);
+    let signature = bls_keypair.sign(&vote_payload_to_sign).into();
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *TRACE.get_or_init(|| std::env::var_os("AGAVE_STREAM_TRACE").is_some())
+        && let Some(id) = vote.block_id()
+    {
+        eprintln!(
+            "TURBINE {} vote {} {id}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+            vote.slot()
+        );
+    }
     GenerateVoteTxResult::Vote(VoteMessage {
         vote,
-        signature: bls_keypair.sign(&vote_payload_to_sign).into(),
+        signature,
         rank: my_rank,
         stake: *stake,
     })
@@ -281,6 +295,24 @@ fn handle_skippable_vote_error(err: VoteError, action: &str) -> Result<(), VoteE
     }
 }
 
+pub(crate) fn checkpoint_allows_vote(vote: Vote, context: &VotingContext) -> bool {
+    use agave_votor_messages::consensus_message::Block;
+    let root = context.sharable_banks.root();
+    let Some(policy) = root.rc.checkpoints.get() else {
+        return true;
+    };
+    let slot = vote.slot();
+    if slot < policy.activation_slot() {
+        return true;
+    }
+    let id = match vote {
+        Vote::Notarize(_) | Vote::NotarizeFallback(_) => vote.block_id().copied(),
+        Vote::Finalize(_) => context.vote_history.voted_notar(slot),
+        Vote::Skip(_) | Vote::SkipFallback(_) | Vote::Genesis(_) => return true,
+    };
+    id.is_some_and(|block_id| policy.protect(Block { slot, block_id }))
+}
+
 /// Build a normal push-vote BLS op.
 ///
 /// This updates vote history, sends the vote to the certificate pool and reward service for
@@ -289,12 +321,21 @@ pub(crate) fn insert_vote_and_create_bls_message(
     vote: Vote,
     context: &mut VotingContext,
 ) -> Result<Option<BLSOp>, VoteError> {
+    if !checkpoint_allows_vote(vote, context) {
+        return Ok(None);
+    }
+    record_admitted_vote(vote, context)
+}
+
+/// The event handler checked this precise vote before recording it in native vote history.
+pub(crate) fn record_admitted_vote(
+    vote: Vote,
+    context: &mut VotingContext,
+) -> Result<Option<BLSOp>, VoteError> {
     // Update and save the vote history
     context.vote_history.add_vote(vote);
 
-    let Some(vote_msg) =
-        create_and_send_own_vote_message(vote, context, /* respect_wait_to_vote */ true)?
-    else {
+    let Some(vote_msg) = send_admitted_vote(vote, context, /* respect_wait_to_vote */ true)? else {
         return Ok(None);
     };
 
@@ -311,6 +352,17 @@ pub(crate) fn insert_vote_and_create_bls_message(
 }
 
 pub(crate) fn create_and_send_own_vote_message(
+    vote: Vote,
+    context: &mut VotingContext,
+    respect_wait_to_vote: bool,
+) -> Result<Option<VoteMessage>, VoteError> {
+    if !checkpoint_allows_vote(vote, context) {
+        return Ok(None);
+    }
+    send_admitted_vote(vote, context, respect_wait_to_vote)
+}
+
+fn send_admitted_vote(
     vote: Vote,
     context: &mut VotingContext,
     respect_wait_to_vote: bool,
@@ -358,6 +410,9 @@ pub(crate) fn generate_refresh_vote_message(
     vote: Vote,
     vctx: &mut VotingContext,
 ) -> Result<Option<VoteMessage>, VoteError> {
+    if !checkpoint_allows_vote(vote, vctx) {
+        return Ok(None);
+    }
     match create_vote_message(vote, vctx, /* respect_wait_to_vote */ true) {
         Ok(vote_msg) => Ok(Some(vote_msg)),
         Err(e) => {

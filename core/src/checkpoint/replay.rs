@@ -1,0 +1,518 @@
+//! Execute streamed blocks on unrooted native banks. WAN finality selects the
+//! chain to persist in the source ledger.
+use super::{
+    PrimaryReplay,
+    recovery::ApplicationBank,
+    stream::{self, Custody, Seal},
+};
+use agave_votor_messages::consensus_message::Block;
+use anyhow::{Context, Result, ensure};
+use crossbeam_channel::{Receiver, Sender};
+use solana_hash::Hash;
+use solana_ledger::{
+    blockstore::Blockstore,
+    blockstore_meta::BlockLocation,
+    blockstore_processor::{
+        ConfirmationProgress, ReplayVerificationWorkerPool, process_single_slot,
+        replay_start_index, set_alpenglow_ticks,
+    },
+};
+use solana_runtime::bank::Bank;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+    path::Path,
+    sync::{Arc, Mutex},
+    thread,
+    time::Duration,
+};
+
+type Key = (Block, Hash);
+enum State {
+    Pending {
+        raw: Arc<Vec<u8>>,
+        missing: Option<Block>,
+    },
+    Ready(Block, Option<ApplicationBank>),
+    Invalid,
+}
+pub(super) struct SourceReplay {
+    states: Arc<Mutex<BTreeMap<Key, State>>>,
+    wake: Sender<()>,
+    finality: Arc<Mutex<Option<(Block, bool)>>>,
+}
+impl SourceReplay {
+    pub fn start(
+        dir: &Path,
+        replay: Arc<PrimaryReplay>,
+        custody: Arc<Custody>,
+        recovery: bool,
+    ) -> Result<Self> {
+        let temp = tempfile::Builder::new()
+            .prefix("unrooted-")
+            .tempdir_in(dir)?;
+        let speculative = Blockstore::open(temp.path())?;
+        let (wake, requests) = crossbeam_channel::bounded(1);
+        let states = Arc::new(Mutex::new(BTreeMap::new()));
+        let jobs = states.clone();
+        let finality = Arc::new(Mutex::new(None));
+        let committed = finality.clone();
+        thread::Builder::new()
+            .name("source-replay".into())
+            .spawn(move || {
+                let _temp = temp;
+                let mut worker = Worker {
+                    replay,
+                    custody,
+                    speculative,
+                    recovery,
+                    jobs,
+                    pool: ReplayVerificationWorkerPool::new(
+                        thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::MIN),
+                    ),
+                };
+                worker.run(requests, committed);
+            })?;
+        Ok(Self {
+            states,
+            wake,
+            finality,
+        })
+    }
+
+    pub fn request(
+        &self,
+        parent: Block,
+        raw: &[u8],
+        wan: Option<Block>,
+    ) -> Result<(Block, Option<ApplicationBank>)> {
+        let key = (parent, solana_sha256_hasher::hash(raw));
+        let mut states = self.states.lock().unwrap();
+        match states.entry(key).or_insert_with(|| {
+            let _ = self.wake.try_send(());
+            State::Pending {
+                raw: Arc::new(raw.to_vec()),
+                missing: None,
+            }
+        }) {
+            State::Ready(head, bank) => Ok((*head, bank.clone())),
+            State::Invalid => anyhow::bail!("invalid source checkpoint"),
+            State::Pending { missing, .. } => {
+                if let (Some(id), Some(source)) = (wan, *missing) {
+                    stream::trace_pair("blocked", id, source);
+                }
+                anyhow::bail!("source replay pending");
+            }
+        }
+    }
+    pub fn prune(&self, head: Block, recovering: bool) {
+        let mut finalized = self.finality.lock().unwrap();
+        if *finalized != Some((head, recovering)) {
+            *finalized = Some((head, recovering));
+            let _ = self.wake.try_send(());
+        }
+        drop(finalized);
+        self.states
+            .lock()
+            .unwrap()
+            .retain(|(parent, _), _| !recovering && parent.slot >= head.slot);
+    }
+}
+struct Worker {
+    replay: Arc<PrimaryReplay>,
+    custody: Arc<Custody>,
+    speculative: Blockstore,
+    pool: ReplayVerificationWorkerPool,
+    recovery: bool,
+    jobs: Arc<Mutex<BTreeMap<Key, State>>>,
+}
+impl Worker {
+    fn run(&mut self, requests: Receiver<()>, finality: Arc<Mutex<Option<(Block, bool)>>>) {
+        let mut waiting = BTreeMap::<Block, BTreeSet<Block>>::new();
+        let mut resumed = Vec::new();
+        loop {
+            let pending = self
+                .jobs
+                .lock()
+                .unwrap()
+                .values()
+                .any(|s| matches!(s, State::Pending { .. }));
+            let finalized = *finality.lock().unwrap();
+            let mut needs_commit = false;
+            if let Some((head, recovering)) = finalized {
+                if head.slot > self.replay.bank().slot() {
+                    if let Err(e) = self.commit(head) {
+                        log::warn!("cannot persist finalized source: {e:#}");
+                        needs_commit = true;
+                    }
+                }
+                if recovering && !needs_commit {
+                    // LAN packets can still arrive after a takeover. Discard their
+                    // replay notifications until the replica shuts down.
+                    loop {
+                        crossbeam_channel::select! {
+                            recv(requests) -> msg => if msg.is_err() { return; },
+                            recv(self.custody.arrivals) -> msg => if msg.is_err() { return; },
+                        }
+                    }
+                }
+            }
+            let timeout = if pending || needs_commit {
+                crossbeam_channel::after(Duration::from_millis(100))
+            } else {
+                crossbeam_channel::never()
+            };
+            let mut arrivals = std::mem::take(&mut resumed);
+            if arrivals.is_empty() {
+                crossbeam_channel::select! {
+                recv(requests) -> msg => if msg.is_err() { break; },
+                recv(self.custody.arrivals) -> msg => {
+                    let Ok(id) = msg else { break };
+                    arrivals.push(id);
+                },
+                recv(timeout) -> _ => {},
+                }
+            }
+            while let Some(id) = arrivals.pop() {
+                if id.slot <= self.replay.bank().slot() {
+                    continue;
+                }
+                let Ok(parent) = self.custody.parent(id) else {
+                    continue;
+                };
+                if self.bank(parent).is_none() {
+                    waiting.entry(parent).or_default().insert(id);
+                    // A restart can leave the predecessor on disk without a new
+                    // arrival event. Otherwise opening it requests native-source repair.
+                    if parent.slot > self.replay.bank().slot()
+                        && self.custody.parent(parent).is_ok()
+                    {
+                        arrivals.push(parent);
+                    }
+                } else if self.execute(parent, id, false).is_ok()
+                    && let Some(children) = waiting.remove(&id)
+                {
+                    arrivals.extend(children);
+                }
+            }
+            let jobs: Vec<_> = self
+                .jobs
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|(key, state)| match state {
+                    State::Pending { raw, .. } => Some((*key, raw.clone())),
+                    _ => None,
+                })
+                .collect();
+            for (key, raw) in jobs {
+                let mut missing = None;
+                let result = self.prepare(key.0, &raw, &mut missing);
+                let mut jobs = self.jobs.lock().unwrap();
+                let Some(state) = jobs.get_mut(&key) else {
+                    continue;
+                };
+                match result {
+                    Ok((id, bank)) => {
+                        *state = State::Ready(id, bank);
+                        #[cfg(feature = "handover-test")]
+                        stream::trace_pair("ready", id, key.0);
+                        if let Some(children) = waiting.remove(&id) {
+                            resumed.extend(children);
+                        }
+                    }
+                    Err(err) if missing.is_some() => {
+                        if let State::Pending { missing: prev, .. } = state {
+                            if *prev == missing {
+                                continue;
+                            }
+                            *prev = missing;
+                        }
+                        log::debug!("waiting for checkpoint source: {err:#}");
+                    }
+                    Err(err) if err.downcast_ref::<io::Error>().is_some() => continue,
+                    Err(err) => {
+                        log::warn!("invalid source checkpoint: {err:#}");
+                        *state = State::Invalid;
+                    }
+                }
+                drop(jobs);
+                let _ = self.custody.notify.try_send(());
+            }
+            let root = self.replay.bank().slot();
+            waiting.retain(|parent, _| parent.slot >= root);
+        }
+    }
+
+    fn bank(&self, id: Block) -> Option<Arc<Bank>> {
+        self.replay
+            .forks
+            .read()
+            .unwrap()
+            .get(id.slot)
+            .filter(|bank| bank.is_frozen() && bank.block_id() == Some(id.block_id))
+    }
+    fn rooted(&self, id: Block) -> Result<bool> {
+        if id == self.replay.anchor() {
+            return Ok(true);
+        }
+        Ok(self.replay.store.is_root(id.slot)
+            && self
+                .replay
+                .store
+                .get_double_merkle_root(id.slot, BlockLocation::Original)?
+                == Some(id.block_id.to_hash()))
+    }
+    fn source_store(&self, id: Block) -> Result<&Blockstore> {
+        if self
+            .custody
+            .ledger
+            .get_double_merkle_root(id.slot, BlockLocation::Original)?
+            == Some(id.block_id.to_hash())
+        {
+            Ok(&self.custody.ledger)
+        } else {
+            // Repair can supply a block absent from the Turbine ledger, including
+            // a certified alternative at a slot occupied by another original.
+            Ok(&self.speculative)
+        }
+    }
+    fn execute(&self, parent: Block, id: Block, certified: bool) -> Result<()> {
+        if self.bank(id).is_some() {
+            return Ok(());
+        }
+        ensure!(id.slot > self.replay.bank().slot(), "source behind root");
+        let parent_bank = self
+            .bank(parent)
+            .context("source parent has not executed")?;
+        let original = self.custody.read(id)?;
+        ensure!(original.parent == parent, "wrong source parent");
+        let (authenticated, shreds) =
+            original
+                .data
+                .authenticate(parent, &parent_bank, self.replay.version)?;
+        ensure!(authenticated == id, "wrong original");
+        let mut forks = self.replay.forks.write().unwrap();
+        if forks.get(id.slot).is_some() {
+            // BankForks and AccountsDb identify a bank by slot. Replace an
+            // unrooted equivocation only when the certificate selects its sibling.
+            ensure!(certified, "competing source block");
+            let mut descendants: Vec<_> = forks
+                .descendants()
+                .remove(&id.slot)
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
+            descendants.sort_unstable_by(|a, b| b.cmp(a));
+            for slot in descendants.into_iter().chain([id.slot]) {
+                forks.clear_bank(slot, false);
+            }
+        }
+        let migration = forks.migration_status();
+        drop(forks);
+        let store = self.source_store(id)?;
+        if std::ptr::eq(store, &self.speculative) {
+            if self.speculative.meta(id.slot)?.is_some() {
+                self.speculative.clear_unconfirmed_slot(id.slot);
+            }
+            self.speculative.insert_shreds(shreds, false)?;
+        }
+        let meta = store.meta(id.slot)?.context("missing source slot")?;
+        ensure!(
+            meta.is_full()
+                && meta.parent_slot == Some(parent.slot)
+                && meta.parent_block_id == parent.block_id.to_hash(),
+            "invalid effective source parent"
+        );
+        let leader = self
+            .replay
+            .schedule
+            .slot_leader_at(id.slot, Some(&parent_bank))
+            .context("missing source leader")?;
+        let mut progress = ConfirmationProgress::new(parent_bank.last_blockhash());
+        let child = Bank::new_from_parent(parent_bank, leader, id.slot);
+        set_alpenglow_ticks(&child, &migration);
+        progress.num_shreds = replay_start_index(&child, &meta, &migration);
+        let bank = self.replay.forks.write().unwrap().insert(child);
+        let result = process_single_slot(
+            store,
+            &bank,
+            self.replay.version,
+            &self.pool,
+            &self.replay.options,
+            &mut progress,
+            None,
+            None,
+            &mut Default::default(),
+            &migration,
+        );
+        if result.is_err() || !bank.is_frozen() || bank.block_id() != Some(id.block_id) {
+            let _ = progress.wait_for_all_verification_results(&mut 0, &mut 0);
+            bank.quiesce_transaction_execution();
+            drop(bank);
+            self.replay
+                .forks
+                .write()
+                .unwrap()
+                .clear_bank(id.slot, false);
+            result?;
+            anyhow::bail!("source replay did not freeze the expected block");
+        }
+        stream::trace("executed", id);
+        Ok(())
+    }
+    fn prepare(
+        &self,
+        parent: Block,
+        raw: &[u8],
+        missing: &mut Option<Block>,
+    ) -> Result<(Block, Option<ApplicationBank>)> {
+        if self.bank(parent).is_none() && !self.rooted(parent)? {
+            return Err(
+                io::Error::new(io::ErrorKind::WouldBlock, "checkpoint parent unavailable").into(),
+            );
+        }
+        let seal = Seal::decode(raw)?.context("missing source seal")?;
+        let mut cursor = seal.tip(parent, &self.replay)?;
+        let mut path = Vec::new();
+        while cursor != parent {
+            ensure!(cursor.slot > parent.slot, "wrong checkpoint ancestry");
+            path.push(cursor);
+            cursor = self.custody.parent(cursor).inspect_err(|e| {
+                if e.downcast_ref::<io::Error>()
+                    .is_some_and(|e| e.kind() == io::ErrorKind::NotFound)
+                {
+                    *missing = Some(cursor);
+                }
+            })?;
+        }
+        path.reverse();
+        let count = seal.count as usize;
+        ensure!(
+            path.get(count - 1) == Some(&seal.last),
+            "wrong checkpoint extent"
+        );
+        let mut prev = parent;
+        let root = self.replay.bank().slot();
+        for &id in &path {
+            if id.slot <= root {
+                ensure!(self.rooted(id)?, "source conflicts with certified history");
+                let meta = self
+                    .replay
+                    .store
+                    .meta(id.slot)?
+                    .context("missing certified source")?;
+                ensure!(
+                    meta.parent_slot == Some(prev.slot)
+                        && meta.parent_block_id == prev.block_id.to_hash(),
+                    "wrong certified parent"
+                );
+            } else {
+                self.execute(prev, id, true)?;
+                let bank = self.bank(id).context("missing executed source")?;
+                ensure!(
+                    bank.parent_slot() == prev.slot
+                        && bank.parent_block_id() == Some(prev.block_id),
+                    "wrong executed ancestry"
+                );
+            }
+            prev = id;
+        }
+        let bank = if self.recovery {
+            Some(match self.bank(seal.last) {
+                Some(bank) => self.replay.source_bank(bank),
+                None => self.replay.restore(seal.last)?,
+            })
+        } else {
+            None
+        };
+        Ok((seal.last, bank))
+    }
+
+    // Only WAN finality chooses the durable branch. Offers may equivocate.
+    fn commit(&self, last: Block) -> Result<()> {
+        let root = self.replay.bank();
+        let parent = Block {
+            slot: root.slot(),
+            block_id: root.block_id().context("missing replay root")?,
+        };
+        let mut cursor = last;
+        let mut slots = Vec::new();
+        while cursor != parent {
+            ensure!(
+                cursor.slot > parent.slot,
+                "finalized source conflicts with replay root"
+            );
+            slots.push(cursor);
+            cursor = self.custody.parent(cursor)?;
+        }
+        slots.reverse();
+        let mut prev = parent;
+        for &id in &slots {
+            self.execute(prev, id, true)?;
+            prev = id;
+        }
+        for &id in &slots {
+            self.replay.stage(
+                id,
+                &self
+                    .source_store(id)?
+                    .get_data_shreds_for_slot(id.slot, 0)?,
+            )?;
+        }
+        self.replay
+            .store
+            .set_roots(slots.iter().map(|id| &id.slot))?;
+        self.replay.sync()?;
+        let head = self.bank(last).context("missing certified bank")?;
+        self.replay.schedule.set_root(&head);
+        head.root_program_cache(&self.replay.forks.read().unwrap());
+        self.replay
+            .forks
+            .write()
+            .unwrap()
+            .set_root(head.slot(), None, None);
+        self.speculative.purge_slots(
+            root.slot() + 1,
+            head.slot(),
+            solana_ledger::blockstore::PurgeType::Exact,
+        )?;
+        Ok(())
+    }
+}
+
+/// The hard cursor and original files are durable before the background writer
+/// advances the replay ledger. Complete an interrupted write from that cursor.
+pub(super) fn restore_source(replay: &PrimaryReplay, custody: &Custody, last: Block) -> Result<()> {
+    let mut cursor = last;
+    let mut chain = Vec::new();
+    while cursor != replay.anchor() {
+        if replay.store.is_root(cursor.slot)
+            && replay
+                .store
+                .get_double_merkle_root(cursor.slot, BlockLocation::Original)?
+                == Some(cursor.block_id.to_hash())
+        {
+            break;
+        }
+        chain.push(cursor);
+        cursor = custody.parent(cursor)?;
+    }
+    replay.restore(cursor)?;
+    for id in chain.into_iter().rev() {
+        let original = custody.read(id)?;
+        ensure!(original.parent == cursor, "wrong saved source parent");
+        let block = original
+            .data
+            .authenticate(cursor, &replay.bank(), replay.version)?;
+        ensure!(block.0 == id, "wrong saved source block");
+        replay.apply_verified(
+            cursor,
+            super::VerifiedBatch {
+                blocks: vec![block],
+            },
+        )?;
+        cursor = id;
+    }
+    Ok(())
+}

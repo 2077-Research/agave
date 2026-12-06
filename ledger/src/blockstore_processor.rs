@@ -1908,8 +1908,20 @@ fn cleanup_and_populate_pending_from_alpenglow_genesis(
     Ok(())
 }
 
-// Given a bank, clear stale history for UpdateParent children and add complete children to the
-// pending slots queue.
+/// First data shred included when replaying the effective parent of a complete slot.
+pub fn replay_start_index(bank: &Bank, meta: &SlotMeta, migration: &MigrationStatus) -> u64 {
+    if bank.feature_set.snapshot().alpenglow_fast_leader_handover
+        && migration.should_allow_block_markers(meta.slot)
+        && leader_slot_index(meta.slot) == 0
+        && meta.has_update_parent()
+    {
+        u64::from(meta.replay_fec_set_index)
+    } else {
+        0
+    }
+}
+
+// Clear stale UpdateParent history and queue complete children for replay.
 fn process_next_slots(
     bank: &Arc<Bank>,
     meta: &SlotMeta,
@@ -2128,13 +2140,7 @@ fn load_frozen_forks(
             // Live replay restarts UpdateParent slots from the marker's FEC set.
             // Startup replay must use the same offset or a restarted validator can
             // execute the obsolete optimistic-parent prefix.
-            if bank.feature_set.snapshot().alpenglow_fast_leader_handover
-                && migration_status.should_allow_block_markers(slot)
-                && leader_slot_index(slot) == 0
-                && meta.has_update_parent()
-            {
-                progress.num_shreds = u64::from(meta.replay_fec_set_index);
-            }
+            progress.num_shreds = replay_start_index(&bank, &meta, &migration_status);
             let mut m = Measure::start("process_single_slot");
             let bank = bank_forks.write().unwrap().insert(bank);
             if let Err(error) = process_single_slot(
@@ -2755,7 +2761,7 @@ pub mod tests {
                 // just pass the original session if it is a Primary variant
                 test_process_blockstore(genesis_config, blockstore, opts)
             }
-            AccessType::ReadOnly => {
+            AccessType::ReadOnly | AccessType::Secondary(_) => {
                 let read_only_blockstore = Blockstore::open_with_options(
                     blockstore.ledger_path(),
                     BlockstoreOptions {
@@ -2865,7 +2871,7 @@ pub mod tests {
         match blockstore_access_type {
             // In ReadOnly access even though a dead slot
             // will be identified, it won't actually be marked dead.
-            AccessType::ReadOnly => {
+            AccessType::ReadOnly | AccessType::Secondary(_) => {
                 assert_eq!(dead_slots.len(), 0);
             }
             AccessType::Primary | AccessType::PrimaryForMaintenance => {

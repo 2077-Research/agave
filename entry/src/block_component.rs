@@ -411,6 +411,7 @@ pub enum BlockMarkerV1 {
     BlockHeader(LengthPrefixed<VersionedBlockHeader>),
     UpdateParent(LengthPrefixed<VersionedUpdateParent>),
     GenesisCertificate(LengthPrefixed<GenesisCertBlockMarker>),
+    CheckpointChunk(LengthPrefixed<Vec<u8>>),
 }
 
 impl BlockMarkerV1 {

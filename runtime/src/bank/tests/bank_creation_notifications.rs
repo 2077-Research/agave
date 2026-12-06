@@ -134,6 +134,7 @@ fn test_bank_creation_from_snapshot() {
             .collect();
         let restored = Bank::new_from_snapshot(
             BankRc {
+                checkpoints: Arc::default(),
                 accounts: Arc::clone(&bank.rc.accounts),
                 parent: RwLock::new(None),
                 bank_id_generator: Arc::clone(&bank.rc.bank_id_generator),

@@ -17,6 +17,7 @@ use {
         voting_utils::{
             VoteError, VotingContext, create_and_send_own_vote_message,
             generate_refresh_vote_message, insert_vote_and_create_bls_message,
+            record_admitted_vote,
         },
         votor::{ExitOnDrop, SharedContext},
     },
@@ -101,6 +102,7 @@ struct LocalContext {
     pub(crate) my_pubkey: Pubkey,
     pub(crate) genesis_block: Block,
     pub(crate) pending_blocks: PendingBlocks,
+    pending_fallback: BTreeSet<Block>,
     pub(crate) finalized_blocks: BTreeSet<Block>,
     pub(crate) received_shred: BTreeSet<Slot>,
     pub(crate) stats: EventHandlerStats,
@@ -144,6 +146,7 @@ impl EventHandler {
                 my_pubkey: ctx.cluster_info.keypair().pubkey(),
                 genesis_block: Block::default(),
                 pending_blocks: PendingBlocks::default(),
+                pending_fallback: BTreeSet::new(),
                 finalized_blocks: BTreeSet::default(),
                 received_shred: BTreeSet::default(),
                 stats: EventHandlerStats::new(),
@@ -176,25 +179,51 @@ impl EventHandler {
             }
             Self::send_vote_history_to_consensus_pool(&local_context.my_pubkey, &mut vctx)?;
 
+            let root = vctx.sharable_banks.root();
+            let checkpoint = root.rc.checkpoints.get();
+            let retry_regular = checkpoint.is_some();
+            let updates =
+                checkpoint.map_or_else(crossbeam_channel::never, |p| p.admission_updates());
+            drop(root);
+            let retry = crossbeam_channel::tick(Duration::from_millis(100));
+            let no_updates = crossbeam_channel::never();
+            let no_timeout = crossbeam_channel::never();
+            let mut ready = BTreeSet::new().into_iter();
+            let mut retried = false;
             while !exit.load(Ordering::Relaxed) {
                 let mut receive_event_time = Measure::start("receive_event");
-                let event = select_biased! {
-                    recv(first_shred_receiver) -> msg => {
-                        let slot = msg.map_err(|_| {
-                            EventLoopError::ChannelDisconnected("first_shred_receiver")
-                        })?;
-                        match first_shred_event(slot) {
-                            Some(event) => Ok(event),
-                            None => continue,
-                        }
-                    },
-                    recv(event_receiver) -> msg => {
-                        msg
-                    },
-                    default(Duration::from_secs(1))  => continue
+                // Alternate when both sides have work. A slow admission pass can outlast
+                // the retry timer, and a busy consensus queue still needs repair progress.
+                let native_turn = std::mem::take(&mut retried)
+                    && (!event_receiver.is_empty() || !first_shred_receiver.is_empty());
+                let waiting = !native_turn
+                    && (!local_context.pending_fallback.is_empty()
+                        || (retry_regular && !local_context.pending_blocks.is_empty()));
+                let wake = if waiting { &updates } else { &no_updates };
+                let timeout = if waiting { &retry } else { &no_timeout };
+                let fallback = if native_turn { None } else { ready.next() };
+                let event = if let Some(block) = fallback {
+                    Ok(Some(VotorEvent::SafeToNotar(block)))
+                } else {
+                    select_biased! {
+                        recv(wake) -> _ => Ok(None),
+                        recv(timeout) -> _ => Ok(None),
+                        recv(first_shred_receiver) -> msg => {
+                            let slot = msg.map_err(|_| {
+                                EventLoopError::ChannelDisconnected("first_shred_receiver")
+                            })?;
+                            match first_shred_event(slot) {
+                                Some(event) => Ok(Some(event)),
+                                None => continue,
+                            }
+                        },
+                        recv(event_receiver) -> msg => msg.map(Some),
+                        default(Duration::from_secs(1))  => continue
+                    }
                 };
                 let event = event
                     .map_err(|_| EventLoopError::ChannelDisconnected("votor_event_receiver"))?;
+                retried = event.is_none() || fallback.is_some();
                 receive_event_time.stop();
                 local_context.stats.receive_event_time_us = local_context
                     .stats
@@ -202,25 +231,43 @@ impl EventHandler {
                     .saturating_add(receive_event_time.as_us() as u32);
 
                 let root_bank = vctx.sharable_banks.root();
-                if event.should_ignore(root_bank.slot().max(vctx.vote_history.root())) {
-                    local_context.stats.ignored = local_context.stats.ignored.saturating_add(1);
-                    continue;
-                }
-
-                let mut event_processing_time = Measure::start("event_processing");
-                let stats_event = local_context.stats.handle_event_arrival(&event);
-                let votes = Self::handle_event(
-                    event,
-                    &timer_manager,
-                    &ctx,
-                    &mut vctx,
-                    &rctx,
-                    &mut local_context,
-                )?;
-                event_processing_time.stop();
-                local_context
-                    .stats
-                    .incr_event_with_timing(stats_event, event_processing_time.as_us());
+                let root_slot = root_bank.slot().max(vctx.vote_history.root());
+                let votes = if let Some(event) = event {
+                    if event.should_ignore(root_slot) {
+                        local_context.stats.ignored = local_context.stats.ignored.saturating_add(1);
+                        continue;
+                    }
+                    let mut event_processing_time = Measure::start("event_processing");
+                    let stats_event = local_context.stats.handle_event_arrival(&event);
+                    let votes = Self::handle_event(
+                        event,
+                        &timer_manager,
+                        &ctx,
+                        &mut vctx,
+                        &rctx,
+                        &mut local_context,
+                    )?;
+                    event_processing_time.stop();
+                    local_context
+                        .stats
+                        .incr_event_with_timing(stats_event, event_processing_time.as_us());
+                    votes
+                } else {
+                    // A leader can finish replay before its own shreds reach Blockstore.
+                    // Check ordinary votes before handling any still-eligible fallback votes.
+                    ready = std::mem::take(&mut local_context.pending_fallback).into_iter();
+                    local_context
+                        .pending_blocks
+                        .retain(|slot, _| *slot > root_slot && !vctx.vote_history.voted(*slot));
+                    let mut votes = Vec::new();
+                    Self::check_pending_blocks(
+                        &local_context.my_pubkey,
+                        &mut local_context.pending_blocks,
+                        &mut vctx,
+                        &mut votes,
+                    )?;
+                    votes
+                };
 
                 let mut send_votes_batch_time = Measure::start("send_votes_batch");
                 for vote in votes {
@@ -457,10 +504,13 @@ impl EventHandler {
                     "{}: Voting notarize-fallback for {block:?}",
                     local_context.my_pubkey
                 );
-                if let Some(bls_op) = insert_vote_and_create_bls_message(
-                    Vote::new_notarization_fallback_vote(block),
-                    vctx,
-                )? {
+                let vote = Vote::new_notarization_fallback_vote(block);
+                if !crate::voting_utils::checkpoint_allows_vote(vote, vctx) {
+                    local_context.pending_fallback.insert(block);
+                    return Ok(votes);
+                }
+                local_context.pending_fallback.remove(&block);
+                if let Some(bls_op) = record_admitted_vote(vote, vctx)? {
                     votes.push(bls_op);
                 }
             }
@@ -825,8 +875,14 @@ impl EventHandler {
             }
         }
 
+        if !crate::voting_utils::checkpoint_allows_vote(
+            Vote::new_notarization_vote(Block { slot, block_id }),
+            voting_context,
+        ) {
+            return Ok(false);
+        }
         info!("{my_pubkey}: Voting notarize for {slot} {block_id}");
-        if let Some(bls_op) = insert_vote_and_create_bls_message(
+        if let Some(bls_op) = record_admitted_vote(
             Vote::new_notarization_vote(Block { slot, block_id }),
             voting_context,
         )? {
@@ -1300,6 +1356,7 @@ mod tests {
             my_pubkey: my_node_keypair.pubkey(),
             genesis_block: Block::default(),
             pending_blocks: BTreeMap::new(),
+            pending_fallback: BTreeSet::new(),
             finalized_blocks: BTreeSet::new(),
             received_shred: BTreeSet::new(),
             stats: EventHandlerStats::default(),
@@ -1690,6 +1747,144 @@ mod tests {
             self.send_set_identity_event();
             self.vote_history_storage.filename(&new_identity.pubkey())
         }
+    }
+
+    #[test]
+    fn checkpoint_repair_retries_the_pending_fallback() {
+        check_checkpoint_vote_retry(CheckpointRetry::Fallback);
+    }
+
+    #[test]
+    fn local_blockstore_completion_retries_the_pending_notarization() {
+        check_checkpoint_vote_retry(CheckpointRetry::Block);
+    }
+
+    #[test]
+    fn queued_timeout_gets_a_turn_between_checkpoint_retries() {
+        check_checkpoint_vote_retry(CheckpointRetry::Timeout);
+    }
+
+    enum CheckpointRetry {
+        Fallback,
+        Block,
+        Timeout,
+    }
+
+    fn check_checkpoint_vote_retry(case: CheckpointRetry) {
+        #[derive(Debug)]
+        struct Gate {
+            allowed: AtomicBool,
+            blocked: Sender<()>,
+            resume: Option<Receiver<()>>,
+            updates: Receiver<()>,
+        }
+        impl solana_runtime::checkpoint::CheckpointPolicy for Gate {
+            fn activation_slot(&self) -> u64 {
+                1
+            }
+            fn propose(&self, _: Block) -> Vec<u8> {
+                Vec::new()
+            }
+            fn finalized(&self, _: Block) {}
+            fn admission_updates(&self) -> Receiver<()> {
+                self.updates.clone()
+            }
+            fn protect(&self, _: Block) -> bool {
+                let allowed = self.allowed.load(Ordering::Acquire);
+                if !allowed {
+                    let _ = self.blocked.try_send(());
+                    if let Some(resume) = &self.resume {
+                        let _ = resume.recv();
+                    }
+                }
+                allowed
+            }
+        }
+        let mut ctx = setup();
+        let (blocked, denied) = bounded(1);
+        let (notify, updates) = bounded(1);
+        let (resume, paused) = bounded(1);
+        let gate = Arc::new(Gate {
+            allowed: false.into(),
+            blocked,
+            resume: matches!(case, CheckpointRetry::Timeout).then_some(paused),
+            updates,
+        });
+        ctx.voting_context
+            .sharable_banks
+            .root()
+            .rc
+            .checkpoints
+            .set(gate.clone())
+            .unwrap();
+        let (events, event_receiver) = bounded(4);
+        let (_shreds, first_shred_receiver) = bounded(1);
+        let exit = Arc::new(AtomicBool::new(false));
+        let expected = if matches!(case, CheckpointRetry::Fallback) {
+            let block = Block::new_unique(4);
+            events.send(VotorEvent::SafeToNotar(block)).unwrap();
+            Vote::new_notarization_fallback_vote(block)
+        } else {
+            let root = ctx.voting_context.sharable_banks.root();
+            let bank = ctx.create_block_only(1, root);
+            let (block, parent_block) = EventHandler::get_block_parent_block(&bank);
+            events
+                .send(VotorEvent::ParentReady {
+                    slot: 1,
+                    parent_block,
+                })
+                .unwrap();
+            events
+                .send(VotorEvent::Block(CompletedBlock { slot: 1, bank }))
+                .unwrap();
+            match case {
+                CheckpointRetry::Timeout => Vote::new_skip_vote(1),
+                _ => Vote::new_notarization_vote(block),
+            }
+        };
+        let handler = EventHandler::new(EventHandlerContext {
+            exit: exit.clone(),
+            validator_exit: Arc::default(),
+            migration_status: Arc::new(MigrationStatus::post_migration_status()),
+            event_receiver,
+            first_shred_receiver,
+            timer_manager: ctx.timer_manager,
+            shared_context: ctx.shared_context,
+            voting_context: ctx.voting_context,
+            root_context: ctx.root_context,
+        });
+        denied.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(
+            ctx.bls_receiver
+                .try_iter()
+                .all(|op| !matches!(op,BLSOp::PushVote{vote} if vote.vote==expected))
+        );
+        if matches!(case, CheckpointRetry::Timeout) {
+            // Let the initial admission fail, then queue both a timeout and more
+            // repair work while the event handler is inside the next retry.
+            resume.send(()).unwrap();
+            denied.recv_timeout(Duration::from_secs(5)).unwrap();
+            events.send(VotorEvent::Timeout(1)).unwrap();
+            notify.send(()).unwrap();
+            resume.send(()).unwrap();
+        } else {
+            gate.allowed.store(true, Ordering::Release);
+            if matches!(case, CheckpointRetry::Fallback) {
+                notify.send(()).unwrap();
+            }
+        }
+        loop {
+            let op = ctx
+                .bls_receiver
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+            if matches!(op,BLSOp::PushVote{vote} if vote.vote==expected) {
+                break;
+            }
+        }
+        exit.store(true, Ordering::Relaxed);
+        drop(events);
+        handler.join().unwrap();
     }
 
     #[test]

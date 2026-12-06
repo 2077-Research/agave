@@ -308,6 +308,19 @@ pub fn new_cluster_nodes<T: 'static>(
 ) -> ClusterNodes<T> {
     let self_pubkey = cluster_info.id();
     let nodes = get_nodes(cluster_info, cluster_type, stakes);
+    tree(self_pubkey, nodes)
+}
+
+/// A separate Turbine group for streaming the original leader's shreds across committees.
+pub fn stream_tree<T: 'static>(local: Pubkey, members: &[(Pubkey, u64, SocketAddr)]) -> ClusterNodes<T> {
+    let mut nodes = members.iter().map(|&(pubkey, stake, addr)| Node {
+        node: NodeId::ContactInfo(ContactInfo { pubkey, wallclock: 0, tvu_udp: Some(addr) }), stake,
+    }).collect();
+    sort_and_dedup_nodes(&mut nodes);
+    tree(local, nodes)
+}
+
+fn tree<T: 'static>(self_pubkey: Pubkey, nodes: Vec<Node>) -> ClusterNodes<T> {
     let index: HashMap<_, _> = nodes
         .iter()
         .enumerate()
@@ -316,8 +329,8 @@ pub fn new_cluster_nodes<T: 'static>(
     let broadcast = TypeId::of::<T>() == TypeId::of::<BroadcastStage>();
     let stakes = nodes.iter().map(|node| node.stake);
     let mut weighted_shuffle = WeightedShuffle::new("cluster-nodes", stakes);
-    if broadcast {
-        weighted_shuffle.remove_index(index[&self_pubkey]);
+    if broadcast && let Some(&index) = index.get(&self_pubkey) {
+        weighted_shuffle.remove_index(index);
     }
     ClusterNodes {
         pubkey: self_pubkey,

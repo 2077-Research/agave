@@ -1009,6 +1009,39 @@ impl Blockstore {
         Ok(Some((slot_meta, location)))
     }
 
+    /// Snapshot a complete block and its parent metadata from the same version of the slot.
+    pub fn get_complete_block_by_id(
+        &self,
+        slot: Slot,
+        block_id: Hash,
+    ) -> Result<Option<(SlotMeta, Vec<Shred>)>> {
+        let _lock = self.switch_block_lock.lock();
+        let Some(location) = self.get_block_location(slot, block_id)? else {
+            return Ok(None);
+        };
+        let Some(meta) = self.meta_from_location(slot, location)? else {
+            return Ok(None);
+        };
+        if !meta.is_full() || (location == BlockLocation::Original && self.is_dead(slot)) {
+            return Ok(None);
+        }
+        let shreds = self.get_data_shreds_for_slot_from_location(slot, 0, location)?;
+        if shreds.len() as u64 != meta.consumed
+            || shreds
+                .iter()
+                .enumerate()
+                .any(|(index, shred)| shred.index() as usize != index)
+        {
+            return Ok(None);
+        }
+        Ok(Some((meta, shreds)))
+    }
+
+    /// Make earlier ledger writes durable before publishing an external recovery cursor.
+    pub fn sync_wal(&self) -> Result<()> {
+        self.db.sync_wal()
+    }
+
     /// Returns the SlotMeta of the specified slot.
     pub fn meta(&self, slot: Slot) -> Result<Option<SlotMeta>> {
         self.meta_cf.get(slot)
@@ -5685,6 +5718,17 @@ impl Blockstore {
     /// Returns the max root or 0 if it does not exist
     pub fn max_root(&self) -> Slot {
         self.max_root.load(Ordering::Relaxed)
+    }
+
+    /// Advance a secondary reader to a new view, including its cached highest root.
+    pub fn catch_up_with_primary(&mut self) -> Result<()> {
+        self.db.catch_up_with_primary()?;
+        let root = self
+            .reversed_rooted_slot_iterator(Slot::MAX)?
+            .next()
+            .unwrap_or(0);
+        self.max_root.store(root, Ordering::Relaxed);
+        Ok(())
     }
 
     // find the first available slot in blockstore that has some data in it

@@ -17,6 +17,7 @@ rustdoc-args = ["--cfg=docsrs"]
 
 [features]
 agave-unstable-api = []
+handover-test = []
 dev-context-only-utils = [
     "agave-bls-sigverify/dev-context-only-utils",
     "agave-votor-messages/dev-context-only-utils",

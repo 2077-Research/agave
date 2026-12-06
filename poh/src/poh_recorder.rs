@@ -103,6 +103,9 @@ pub enum PohRecorderError {
     #[error("updating bank footer failed with \"{0}\"")]
     UpdateBankFooter(#[from] BankFooterError),
 
+    #[error("missing WAN predecessor at slot {0}")]
+    MissingCheckpointParent(Slot),
+
     #[error("bank {0} did not freeze before block footer timeout")]
     BankFreezeTimeout(Slot),
 
@@ -605,6 +608,38 @@ impl PohRecorder {
         // Send out the block footer - we now have the bank hash
         footer.bank_hash = working_bank.bank.hash();
 
+        if let Some(policy) = working_bank
+            .bank
+            .rc
+            .checkpoints
+            .get()
+            .filter(|p| working_bank.bank.slot() >= p.activation_slot())
+        {
+            use solana_entry::block_component::{BlockMarkerV1, LengthPrefixed};
+            let parent = agave_votor_messages::consensus_message::Block {
+                slot: working_bank.bank.parent_slot(),
+                block_id: working_bank.bank.parent_block_id().ok_or(
+                    PohRecorderError::MissingCheckpointParent(working_bank.bank.slot()),
+                )?,
+            };
+            let record = policy.propose(parent);
+            // A marker uses a u16 byte length including the wincode vector length.
+            for chunk in record.chunks(usize::from(u16::MAX) - 8) {
+                let marker = VersionedBlockMarker::new(BlockMarkerV1::CheckpointChunk(
+                    LengthPrefixed::new(chunk.to_vec()),
+                ));
+                send_working_bank_message(
+                    &self.working_bank_sender,
+                    (
+                        working_bank.bank.clone(),
+                        (
+                            RecorderMessage::Marker(marker),
+                            working_bank.max_tick_height - 1,
+                        ),
+                    ),
+                )?;
+            }
+        }
         let footer = VersionedBlockMarker::from_block_footer(footer);
         let footer_message = (
             RecorderMessage::Marker(footer),

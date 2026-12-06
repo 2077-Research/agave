@@ -438,6 +438,7 @@ pub fn execute(
     }
 
     let mut validator_config = ValidatorConfig {
+        checkpoints: solana_core::checkpoint::network::configured_replica(),
         log_config,
         require_vote_history: !matches.is_present("do_not_require_vote_history"),
         vote_history_storage,

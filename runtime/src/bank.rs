@@ -338,6 +338,7 @@ impl From<FeeDetails> for CollectorFeeDetails {
 
 #[derive(Debug)]
 pub struct BankRc {
+    pub checkpoints: Arc<std::sync::OnceLock<Arc<dyn crate::checkpoint::CheckpointPolicy>>>,
     /// where all the Accounts are stored
     pub accounts: Arc<Accounts>,
 
@@ -351,6 +352,7 @@ impl BankRc {
     #[cfg_attr(feature = "dev-context-only-utils", qualifiers(pub))]
     pub(crate) fn new(accounts: Accounts) -> Self {
         Self {
+            checkpoints: Arc::default(),
             accounts: Arc::new(accounts),
             parent: RwLock::new(None),
             bank_id_generator: Arc::default(),
@@ -1400,6 +1402,7 @@ impl Bank {
         let (rc, bank_rc_creation_time_us) = measure_us!({
             let accounts_db = Arc::clone(&parent.rc.accounts.accounts_db);
             BankRc {
+                checkpoints: parent.rc.checkpoints.clone(),
                 accounts: Arc::new(Accounts::new(accounts_db)),
                 parent: RwLock::new(Some(Arc::clone(&parent))),
                 bank_id_generator: Arc::clone(&parent.rc.bank_id_generator),

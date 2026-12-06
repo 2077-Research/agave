@@ -267,6 +267,9 @@ fn classify_alpenglow_block_markers(
     for marker in block_markers {
         let VersionedBlockMarker::V1(marker_v1) = &marker;
         let (marker_kind, destination) = match marker_v1 {
+            BlockMarkerV1::CheckpointChunk(_) => {
+                return Err("checkpoint reconstruction requires the original WAN shreds".into());
+            }
             BlockMarkerV1::BlockHeader(_) => ("header", &mut header),
             BlockMarkerV1::GenesisCertificate(_) => ("genesis certificate", &mut genesis),
             BlockMarkerV1::BlockFooter(_) => ("footer", &mut footer),

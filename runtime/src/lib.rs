@@ -14,6 +14,7 @@ pub mod bank_forks_controller;
 #[cfg(feature = "dev-context-only-utils")]
 pub mod bank_utils;
 pub mod block_component_processor;
+pub mod checkpoint;
 pub mod commitment;
 pub mod dependency_tracker;
 pub mod epoch_stakes;

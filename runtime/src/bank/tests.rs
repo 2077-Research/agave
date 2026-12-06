@@ -12385,6 +12385,7 @@ fn test_new_from_snapshot_uses_rent_from_sysvar() {
     let pubkeys_by_owner = pubkeys_by_owner(&bank.stakes_cache.stakes());
     let new_bank = Bank::new_from_snapshot(
         BankRc {
+            checkpoints: Arc::default(),
             accounts: Arc::clone(&bank.rc.accounts),
             parent: RwLock::new(None),
             bank_id_generator: Arc::clone(&bank.rc.bank_id_generator),
@@ -12435,6 +12436,7 @@ fn test_new_from_snapshot_hashes_per_tick_changed() {
     let pubkeys_by_owner = pubkeys_by_owner(&bank.stakes_cache.stakes());
     let new_bank = Bank::new_from_snapshot(
         BankRc {
+            checkpoints: Arc::default(),
             accounts: Arc::clone(&bank.rc.accounts),
             parent: RwLock::new(None),
             bank_id_generator: Arc::clone(&bank.rc.bank_id_generator),

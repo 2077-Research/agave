@@ -380,6 +380,7 @@ pub fn broadcast_shreds(
         (bank_forks.root_bank(), bank_forks.working_bank())
     };
     let my_pubkey = cluster_info.id();
+    crate::block_stream::publish(my_pubkey, shreds);
     // Helper to find the next leader's pubkey (None if it is us)
     let find_next_leader = |slot: Slot| -> Option<Pubkey> {
         next_broadcast_leader_pubkey(leader_schedule_cache, &working_bank, &my_pubkey, slot)

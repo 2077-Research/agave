@@ -15,8 +15,13 @@ targets = ["x86_64-unknown-linux-gnu"]
 all-features = true
 rustdoc-args = ["--cfg=docsrs"]
 
+[[bin]]
+name = "checkpoint-host"
+required-features = ["agave-unstable-api"]
+
 [features]
 agave-unstable-api = []
+handover-test = ["agave-votor/handover-test"]
 dev-context-only-utils = [
     "agave-banking-stage-ingress-types/dev-context-only-utils",
     "agave-bls-sigverify/dev-context-only-utils",
@@ -44,6 +49,8 @@ stable-abi = [
 ]
 
 [dependencies]
+indexmap = { workspace = true }
+blst = "0.3"
 agave-banking-stage-ingress-types = { workspace = true }
 agave-bls-cert-verify = { workspace = true }
 agave-bls-sigverify = { workspace = true }

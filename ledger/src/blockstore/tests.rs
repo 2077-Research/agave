@@ -7113,7 +7113,7 @@ fn test_block_id_reads_remain_consistent_after_switch() {
         block_id: Hash::new_unique(),
     };
     let (alternate_shreds, alternate_block_id) =
-        insert_test_block_at_location(&blockstore, slot, parent_slot, temporary_alternate_location);
+        insert_test_block_at_location(&blockstore, slot, parent_slot-1, temporary_alternate_location);
 
     assert_ne!(original_block_id, alternate_block_id);
     blockstore
@@ -7143,6 +7143,12 @@ fn test_block_id_reads_remain_consistent_after_switch() {
             .unwrap(),
         Some(alternate_block_id)
     );
+
+    for (id, expected, parent) in [(original_block_id, &original_shreds, parent_slot), (alternate_block_id, &alternate_shreds, parent_slot-1)] {
+        let (meta, shreds) = blockstore.get_complete_block_by_id(slot, id).unwrap().unwrap();
+        assert_eq!(meta.parent_slot, Some(parent));
+        assert_eq!(&shreds, expected);
+    }
 
     let (slot_meta, location) = blockstore
         .get_slot_meta_for_block_id(slot, alternate_block_id)
@@ -8032,6 +8038,13 @@ fn test_complete_block_skips_pre_update_parent_entries() {
         meta.replay_fec_set_index,
         fixture.update_parent_fec_set_index
     );
+
+    let bank=Bank::new_for_tests(&create_genesis_config(2).genesis_config);
+    let boundary=crate::blockstore_processor::replay_start_index(&bank,&meta,
+        &agave_votor_messages::migration::MigrationStatus::post_migration_status());
+    assert_eq!(boundary,u64::from(fixture.update_parent_fec_set_index));
+    assert_eq!(transaction_signatures(&blockstore.get_slot_entries(slot,boundary).unwrap()),
+        fixture.post_update_signatures);
 
     let (raw_components, _, _) = blockstore
         .get_slot_components_with_shred_info(slot, 0, false)

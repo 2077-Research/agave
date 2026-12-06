@@ -103,7 +103,11 @@ impl Index<u64> for BankForks {
 
 impl BankForks {
     pub fn new_rw_arc(root_bank: Bank) -> Arc<RwLock<Self>> {
-        let root_bank = Arc::new(root_bank);
+        Self::from_root(Arc::new(root_bank))
+    }
+
+    /// Construct a fork graph for an existing root bank with its own accounts store.
+    pub fn from_root(root_bank: Arc<Bank>) -> Arc<RwLock<Self>> {
         let root_slot = root_bank.slot();
 
         let mut banks = HashMap::new();
@@ -579,6 +583,16 @@ impl BankForks {
         let (removed_banks, set_root_metrics) =
             self.do_set_root_return_metrics(root, snapshot_controller, highest_super_majority_root);
 
+        let bank = self.root_bank();
+        if let Some(policy) = bank.rc.checkpoints.get()
+            && root >= policy.activation_slot()
+            && let Some(block_id) = bank.block_id()
+        {
+            policy.finalized(agave_votor_messages::consensus_message::Block {
+                slot: root,
+                block_id,
+            });
+        }
         datapoint_info!(
             "bank-forks_set_root",
             (

@@ -117,6 +117,9 @@ impl Rocks {
             AccessType::Primary | AccessType::PrimaryForMaintenance => {
                 DB::open_cf_descriptors(&db_options, &path, cf_descriptors)?
             }
+            AccessType::Secondary(ref secondary) => {
+                DB::open_cf_descriptors_as_secondary(&db_options, &path, secondary, cf_descriptors)?
+            }
             AccessType::ReadOnly => {
                 info!(
                     "Opening Rocks with read only access. This additional access could \
@@ -422,6 +425,14 @@ impl Rocks {
         WriteBatch {
             write_batch: RWriteBatch::default(),
         }
+    }
+
+    pub(crate) fn catch_up_with_primary(&self) -> Result<()> {
+        Ok(self.db.try_catch_up_with_primary()?)
+    }
+
+    pub(crate) fn sync_wal(&self) -> Result<()> {
+        Ok(self.db.flush_wal(true)?)
     }
 
     pub(crate) fn write<B: AsMut<WriteBatch>>(&self, mut batch: B) -> Result<()> {
@@ -1273,7 +1284,7 @@ fn should_enable_compression<C: 'static + Column + ColumnName>() -> bool {
 
 // If the access type is read-only, we don't need to open all of the columns
 fn must_open_all_column_families(access_type: &AccessType) -> bool {
-    !matches!(access_type, AccessType::ReadOnly)
+    !matches!(access_type, AccessType::ReadOnly | AccessType::Secondary(_))
 }
 
 #[cfg(test)]
@@ -1281,6 +1292,46 @@ pub mod tests {
     use {
         super::*, crate::blockstore_db::columns::ShredData, std::path::PathBuf, tempfile::tempdir,
     };
+
+    #[test]
+    fn secondary_follows_roots_across_wal_rotation() {
+        use crate::{blockstore::Blockstore, blockstore_options::BLOCKSTORE_DIRECTORY_ROCKS_LEVEL};
+
+        let ledger = tempdir().unwrap();
+        let db_path = ledger.path().join(BLOCKSTORE_DIRECTORY_ROCKS_LEVEL);
+        let primary = Arc::new(Rocks::open(db_path.clone(), BlockstoreOptions::default()).unwrap());
+        let roots = primary.column::<columns::Root>();
+        let scratch = tempdir().unwrap();
+        let mut reader = Blockstore::open_with_options(
+            ledger.path(),
+            BlockstoreOptions {
+                access_type: AccessType::Secondary(scratch.path().to_owned()),
+                ..BlockstoreOptions::default()
+            },
+        )
+        .unwrap();
+        let latest_wal = || {
+            fs::read_dir(&db_path)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .filter(|p| p.extension().is_some_and(|ext| ext == "log"))
+                .max()
+                .unwrap()
+        };
+        for slot in 1..=8 {
+            roots.put(slot, &true).unwrap();
+            let before = latest_wal();
+            primary.db.flush_cf(roots.handle()).unwrap();
+            assert_ne!(before, latest_wal());
+            assert_eq!(reader.max_root(), slot - 1);
+            reader.catch_up_with_primary().unwrap();
+            assert!(reader.is_root(slot));
+            assert_eq!(reader.max_root(), slot);
+        }
+        roots.put(9, &true).unwrap();
+        reader.catch_up_with_primary().unwrap();
+        assert_eq!(reader.max_root(), 9);
+    }
 
     #[test]
     fn test_compaction_filter() {

@@ -263,6 +263,7 @@ pub enum CliPopulatedComponent {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CliPopulatedBlockMarker {
+    CheckpointChunk(Vec<u8>),
     BlockFooter(CliPopulatedFooter),
     BlockHeader(CliPopulatedHeader),
     UpdateParent(CliPopulatedUpdateParent),
@@ -561,6 +562,9 @@ fn cli_populated_block_marker_from(
 ) -> Result<CliPopulatedBlockMarker> {
     let VersionedBlockMarker::V1(block_marker) = marker;
     match block_marker {
+        BlockMarkerV1::CheckpointChunk(chunk) => {
+            Ok(CliPopulatedBlockMarker::CheckpointChunk(chunk.into_inner()))
+        }
         BlockMarkerV1::BlockFooter(footer) => {
             let VersionedBlockFooter::V1(footer) = footer.into_inner();
             Ok(CliPopulatedBlockMarker::BlockFooter(

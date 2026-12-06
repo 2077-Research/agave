@@ -1,6 +1,7 @@
 #![cfg(feature = "agave-unstable-api")]
 #![allow(clippy::arithmetic_side_effects)]
 
+pub mod block_stream;
 pub mod broadcast_stage;
 
 pub mod cluster_nodes;

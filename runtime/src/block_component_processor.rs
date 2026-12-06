@@ -444,6 +444,12 @@ impl BlockComponentProcessor {
                 )
             }
 
+            BlockMarkerV1::CheckpointChunk(_)
+                if markers_fully_enabled && bank.rc.checkpoints.get().is_some() =>
+            {
+                self.stage.on_entry_batch()
+            }
+
             // Everything else is only valid once migration is complete
             BlockMarkerV1::BlockFooter(footer) if markers_fully_enabled => self.on_footer(
                 &migration_status.my_pubkey(),

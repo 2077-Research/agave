@@ -71,7 +71,7 @@ mod tpu_to_pack;
 const MAX_NUM_WORKERS: NonZeroUsize = NonZeroUsize::new(64).unwrap();
 const DEFAULT_NUM_WORKERS: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 
-const TOTAL_BUFFERED_PACKETS: usize = 100_000;
+pub(crate) const TOTAL_BUFFERED_PACKETS: usize = 100_000;
 
 /// Returns the packet's payload, or None if the packet is discarded.
 fn packet_bytes(packet: &BytesPacket) -> Option<Bytes> {

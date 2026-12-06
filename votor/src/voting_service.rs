@@ -341,6 +341,15 @@ impl StandstillRefreshQueue {
     }
 }
 
+#[cfg(feature = "handover-test")]
+#[derive(wincode::SchemaRead, wincode::SchemaWrite)]
+pub struct VoteShare {
+    pub slot: Slot,
+    pub block_id: Option<agave_votor_messages::consensus_message::BlockId>,
+    pub rank: u16,
+    pub signature: [u8; 96],
+}
+
 struct VotingServiceContext {
     exit: Arc<AtomicBool>,
     bls_receiver: Receiver<BLSOp>,
@@ -350,6 +359,10 @@ struct VotingServiceContext {
     highest_finalized: Arc<RwLock<Option<ValidatedBlockFinalizationCert>>>,
     standstill_queue: StandstillRefreshQueue,
     reward_vote_copies: RewardVoteCopies,
+    #[cfg(feature = "handover-test")]
+    private_votes: Option<std::path::PathBuf>,
+    #[cfg(feature = "handover-test")]
+    delay_notar: bool,
 }
 
 impl VotingServiceContext {
@@ -370,7 +383,46 @@ impl VotingServiceContext {
             egress,
             leader_schedule_cache,
             highest_finalized,
+            #[cfg(feature = "handover-test")]
+            private_votes: std::env::var_os("AGAVE_TEST_PRIVATE_VOTES").map(Into::into),
+            #[cfg(feature = "handover-test")]
+            delay_notar: std::env::var_os("AGAVE_TEST_DELAY_NOTAR").is_some(),
         }
+    }
+
+    // Test-only message delay. Local admission and the native vote journal run normally.
+    #[cfg(feature = "handover-test")]
+    fn withhold_vote(&self, vote: &VoteMessage) -> bool {
+        use {solana_bls_signatures::SignatureCompressed, std::fs};
+
+        let Some(dir) = &self.private_votes else {
+            return false;
+        };
+        if !vote.vote.is_finalize() && !vote.vote.is_notarization() {
+            return false;
+        }
+        if !dir
+            .join("hold")
+            .try_exists()
+            .expect("read private vote gate")
+        {
+            return false;
+        }
+        let slot = vote.vote.slot();
+        let kind = if vote.vote.is_finalize() { "final" } else { "notar" };
+        let signature = SignatureCompressed::try_from(&vote.signature).expect("native signature");
+        let path = dir.join(format!("{slot}-{}-{kind}.vote", vote.rank));
+        let record = wincode::serialize(&VoteShare {
+            slot,
+            block_id: vote.vote.block_id().copied(),
+            rank: vote.rank,
+            signature: signature.0,
+        })
+        .expect("serialize private vote");
+        let tmp = path.with_extension("tmp");
+        fs::write(&tmp, record).expect("write private vote");
+        fs::rename(tmp, path).expect("publish private vote to collector");
+        vote.vote.is_finalize() || self.delay_notar
     }
 
     fn run(mut self) {
@@ -447,6 +499,10 @@ impl VotingServiceContext {
     fn handle_bls_op(&mut self, bls_op: BLSOp) {
         match bls_op {
             BLSOp::PushVote { vote } => {
+                #[cfg(feature = "handover-test")]
+                if self.withhold_vote(&vote) {
+                    return;
+                }
                 let vote_kind = vote.vote;
                 let msg = VersionedWireConsensusMessage::new_from_vote(
                     Arc::unwrap_or_clone(vote),
@@ -472,6 +528,10 @@ impl VotingServiceContext {
             }
             BLSOp::RefreshVotes { votes } => {
                 for vote in votes {
+                    #[cfg(feature = "handover-test")]
+                    if self.withhold_vote(&vote) {
+                        continue;
+                    }
                     let msg = VersionedWireConsensusMessage::new_from_vote(
                         Arc::unwrap_or_clone(vote),
                         self.cluster_info.my_shred_version(),
