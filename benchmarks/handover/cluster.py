@@ -30,7 +30,7 @@ def address(peer,offset=0):
     return f"{host}:{int(p)+offset}"
 
 
-def setup(args):
+def setup(args, *, limit_offers=False):
     peers=tomllib.loads(args.inventory.read_text())
     if getattr(args,"native_wan",False):
         if args.batch: raise ValueError("--native-wan requires --batch 0")
@@ -38,6 +38,7 @@ def setup(args):
         peers["primary_weights"]=peers.get("wan_weights",[1]*len(peers["wan"]))
     load_accounts=getattr(args,"load_accounts",0)
     paired = getattr(args, "transport", "turbine") == "paired"
+    pair_protocol = getattr(args, "pair_protocol", "quic")
     drop_pair = getattr(args, "drop_pair", None)
     checkpoint_age = getattr(args, "checkpoint_age_ms", 0)
     publish_events = getattr(args, "publish_events", False)
@@ -126,6 +127,13 @@ def setup(args):
             node=root/"wan"/str(i)
             key=subprocess.check_output([standalone.BIN/"solana-keygen","pubkey",node/"identity.json"],text=True).strip()
             roster.append(f"{key} {weights['wan'][i]} {address(peer,9)}")
+        primary_keys = []
+        if paired and pair_protocol == "quic":
+            primary_keys = [
+                subprocess.check_output([standalone.BIN/"solana-keygen", "pubkey",
+                                         root/"primary"/str(i)/"identity.json"], text=True).strip()
+                for i in range(len(peers["primary"]))
+            ]
         for role in tiers:
             for i,peer in enumerate(peers[role]):
                 node=root/role/str(i)
@@ -134,18 +142,25 @@ def setup(args):
                 spec["originals"]=[address(p,9) for p in peers["wan"]+peers["primary"] if p!=peer]
                 if paired:
                     spec["paired"] = True
+                    spec["pair_protocol"] = pair_protocol
                     if role == "primary":
-                        spec["pairs"] = [address(wan, 2) for j, wan in enumerate(peers["wan"])
-                                         if j % len(peers["primary"]) == i and j != drop_pair]
-                    elif i == drop_pair:
-                        # Exercise WAN repair when this direct LAN path is unavailable.
-                        spec["originals"] = [address(p, 9) for p in peers["wan"] if p != peer]
+                        targets = [(j, address(wan, 2)) for j, wan in enumerate(peers["wan"])
+                                   if j % len(peers["primary"]) == i and j != drop_pair]
+                        spec["pairs"] = ([f"{roster[j].split()[0]}@{addr}" for j, addr in targets]
+                                         if pair_protocol == "quic" else [addr for _, addr in targets])
+                    else:
+                        if pair_protocol == "quic":
+                            spec["pair_source"] = primary_keys[i % len(primary_keys)]
+                        if i == drop_pair:
+                            # Exercise WAN repair when this direct LAN path is unavailable.
+                            spec["originals"] = [address(p, 9) for p in peers["wan"] if p != peer]
                 if role=="wan":spec["stream_key"]=roster[i].split()[0]
                 if getattr(args, "repair_offers", False):
                     if role == "wan":
                         spec["offer_peers"] = [address(p, OFFER_PORT) for p in peers["wan"] if p != peer]
-                        spec["offer_sources"] = [address(p, OFFER_PORT) for p in peers["primary"]]
-                    else:
+                        if not limit_offers:
+                            spec["offer_sources"] = [address(p, OFFER_PORT) for p in peers["primary"]]
+                    elif not limit_offers:
                         spec["serve_offers"] = True
                 (node/"node.json").write_text(json.dumps(spec,indent=2))
     (client/"peers.json").write_text(json.dumps({t:peers[t] for t in tiers}))
@@ -165,6 +180,8 @@ def node(path):
           "--no-genesis-fetch","--no-snapshot-fetch","--no-snapshots","--no-os-network-limits-test","--no-port-check","--log","-"]
     if spec["index"]: args+=["--entrypoint",spec["entrypoint"]]
     env=dict(os.environ)
+    if spec.get("pair_protocol") == "quic":
+        env["AGAVE_PAIR_QUIC_KEYPAIR"] = "identity.json"
     if spec.get("serve_offers"):
         env["AGAVE_OFFER_LISTEN"] = address(peer, OFFER_PORT)
     if spec.get("check_stream") and wan:
@@ -177,10 +194,15 @@ def node(path):
             env["AGAVE_SOURCE_PEERS"] = ",".join(spec["originals"])
             if spec.get("paired"):
                 env["AGAVE_PAIR_LISTEN"] = address(peer, 2)
+                if spec.get("pair_source"):
+                    env["AGAVE_PAIR_QUIC_SOURCE"] = spec["pair_source"]
             else:
                 env.update(AGAVE_TURBINE_RECEIVE=str(path/"stream-roster"),AGAVE_STREAM_ID=spec["stream_key"])
         elif spec.get("paired"):
-            env["AGAVE_PAIR_PEERS"] = ",".join(spec["pairs"])
+            variable = "AGAVE_PAIR_QUIC_PEERS" if spec.get("pair_protocol") == "quic" else "AGAVE_PAIR_PEERS"
+            env[variable] = ",".join(spec["pairs"])
+            if spec["pairs"]:
+                env["AGAVE_PAIR_EVENTS"] = "pair-events.sock"
         else:
             env["AGAVE_TURBINE_PUBLISH"]=str(path/"stream-roster")
     if wan:
@@ -524,6 +546,7 @@ if __name__=="__main__":
     init.add_argument("--batch",type=int,default=0);init.add_argument("--stall-ms",type=int,default=0)
     init.add_argument("--repair-offers",action="store_true")
     init.add_argument("--transport",choices=("turbine","paired"),default="turbine")
+    init.add_argument("--pair-protocol",choices=("quic","tcp"),default="quic")
     init.add_argument("--publish-events",action="store_true")
     init.add_argument("--checkpoint-age-ms",type=int,default=0)
     init.add_argument("--check-stream", action="store_true")

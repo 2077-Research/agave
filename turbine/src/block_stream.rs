@@ -53,6 +53,11 @@ impl SourceBudget {
     }
 
     pub fn limit(&mut self, bytes: usize) -> io::Result<()> {
+        thread::sleep(self.reserve(bytes)?);
+        Ok(())
+    }
+
+    pub fn reserve(&mut self, bytes: usize) -> io::Result<Duration> {
         let duration =
             (bytes as u128 * 8_000_000_000).div_ceil(u128::from(self.bits_per_second.get()));
         let duration = u64::try_from(duration).map_err(io::Error::other)?;
@@ -71,8 +76,7 @@ impl SourceBudget {
         let mut reserve = reserve;
         let end = reserve();
         self.file.unlock()?;
-        thread::sleep(Duration::from_nanos(end?.saturating_sub(monotonic_ns()?)));
-        Ok(())
+        Ok(Duration::from_nanos(end?.saturating_sub(monotonic_ns()?)))
     }
 }
 

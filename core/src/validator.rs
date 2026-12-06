@@ -1000,6 +1000,11 @@ impl Validator {
             info!("Skipping the blockstore check for shreds with incorrect version");
         }
 
+        #[cfg(unix)]
+        if let Some(events) = std::env::var_os("AGAVE_PAIR_EVENTS") {
+            crate::checkpoint::pair::notify_completed(&blockstore, exit.clone(), events.into())?;
+        }
+
         node.info.set_shred_version(shred_version);
         node.info.set_wallclock(timestamp());
         Self::print_node_info(&node);

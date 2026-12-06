@@ -183,6 +183,7 @@ pub struct Custody {
     pub(super) notify: crossbeam_channel::Sender<()>,
     repair: SyncSender<Block>,
     pub(super) updates: crossbeam_channel::Receiver<()>,
+    _paired: Option<super::pair::quic::Listener>,
 }
 impl Custody {
     pub fn open(base: &Path, replay: &PrimaryReplay) -> Result<Self> {
@@ -220,7 +221,7 @@ impl Custody {
         let (arrived, arrivals) = crossbeam_channel::unbounded();
         let streamed = arrived.clone();
         let ledger = std::sync::Arc::new(Blockstore::open(&base.join("stream-ledger"))?);
-        if let Some(paired) = paired {
+        let paired_listener = if let Some(paired) = paired {
             super::pair::receive(
                 paired.parse()?,
                 dir.clone(),
@@ -228,8 +229,10 @@ impl Custody {
                 replay.version,
                 arrived.clone(),
                 notify.clone(),
-            )?;
-        }
+            )?
+        } else {
+            None
+        };
         if let Some(roster) = turbine {
             let receiver = solana_turbine::block_stream::Receiver::open(
                 Path::new(&roster),
@@ -320,7 +323,7 @@ impl Custody {
                     }
                 }
             })?;
-        Ok(Self { dir, repair, updates, notify, arrivals, ledger })
+        Ok(Self { dir, repair, updates, notify, arrivals, ledger, _paired: paired_listener })
     }
     fn open_original(&self, id: Block) -> Result<File> {
         File::open(path(&self.dir, id)).map_err(|err| {

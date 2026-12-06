@@ -7897,6 +7897,7 @@ dependencies = [
  "agave-xdp",
  "ahash 0.8.12",
  "anyhow",
+ "anza-quinn",
  "arc-swap",
  "arrayvec",
  "bencher",

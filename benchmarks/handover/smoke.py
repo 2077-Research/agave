@@ -244,7 +244,9 @@ async def run(args):
             if args.gap:
                 raise ValueError("load tests keep the primary active and do not inject a delivery gap")
             args.load_accounts=16
-        setup(args)
+        # An archived LAN offer could otherwise bypass the controlled cutoff
+        # or isolated delivery restriction on the direct offer inbox.
+        setup(args, limit_offers=limit_offers)
         budget = Path(tmp)/"site-queue"
         if args.site_bps:
             budget.write_bytes(bytes(8))
@@ -437,6 +439,8 @@ async def run(args):
                 evidence["blocks_per_checkpoint"] = args.batch
                 evidence["primary_cut_signal"] = signal.SIGKILL.name
                 evidence["transport"] = args.transport
+                if args.transport == "paired":
+                    evidence["pair_protocol"] = args.pair_protocol
                 evidence["site_bps"] = args.site_bps
                 evidence["publish_events"] = args.publish_events
                 evidence["checkpoint_age_ms"] = args.checkpoint_age_ms
@@ -464,6 +468,7 @@ async def run(args):
             if args.transport == "paired":
                 from turbine_smoke import events
 
+                direct = "pair-quic" if args.pair_protocol == "quic" else "paired"
                 for log in args.directory.glob("wan/*/validator.log"):
                     rows = events(log)
                     if int(log.parent.name) == args.drop_pair:
@@ -478,8 +483,8 @@ async def run(args):
                                        repaired.get(r["related"], r["time"] + 1) <= r["time"] <= votes.get(r["block"], 0)
                                        for r in rows):
                                 raise RuntimeError("no matching protective vote after paired original repair")
-                    elif not any(row["event"] == "paired" for row in rows):
-                        raise RuntimeError(f"WAN voter {log.parent.name} received no paired originals")
+                    elif not any(row["event"] == direct for row in rows):
+                        raise RuntimeError(f"WAN voter {log.parent.name} received no {args.pair_protocol} paired originals")
             if args.check_stream:
                 from turbine_smoke import confirm_stream
                 confirm_stream(args.output,early)
@@ -567,6 +572,7 @@ if __name__=="__main__":
     parser.add_argument("--require-early-proposal",action="store_true",
                         help="verify that the repaired offer entered its native proposal before the block timeout")
     parser.add_argument("--transport",choices=("turbine","paired"),default="turbine")
+    parser.add_argument("--pair-protocol",choices=("quic","tcp"),default="quic")
     parser.add_argument("--drop-pair",type=int,help="disable direct originals for this WAN voter and verify peer repair")
     parser.add_argument("--site-bps",type=int,default=0,help="shared loopback egress cap for original payloads")
     parser.add_argument("--publish-events",action="store_true",help="publish offers on validated LAN finality events")

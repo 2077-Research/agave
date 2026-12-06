@@ -107,6 +107,7 @@ def main():
     parser.add_argument("--repair-offers", action="store_true")
     parser.add_argument("--require-early-proposal", action="store_true")
     parser.add_argument("--transport", choices=("turbine", "paired"), default="turbine")
+    parser.add_argument("--pair-protocol", choices=("quic", "tcp"), default="quic")
     parser.add_argument("--drop-pair", type=int)
     parser.add_argument("--site-bps", type=int, default=0)
     parser.add_argument("--publish-events", action="store_true")
@@ -129,6 +130,8 @@ def main():
         with tool.open("rb") as binary:
             hashes[tool.name] = hashlib.file_digest(binary, "sha256").hexdigest()
     results = dict(coordinated=not args.uncoordinated, binary_sha256=hashes, trials=[])
+    if args.transport == "paired":
+        results["pair_protocol"] = args.pair_protocol
     if args.seed is not None:
         results["seed"] = args.seed
     if args.offer_voter is not None:
@@ -149,6 +152,8 @@ def main():
             if args.require_early_proposal:
                 cmd.append("--require-early-proposal")
             cmd.extend(["--transport", args.transport, "--site-bps", str(args.site_bps)])
+            if args.transport == "paired":
+                cmd.extend(["--pair-protocol", args.pair_protocol])
             if args.drop_pair is not None:
                 cmd.extend(["--drop-pair", str(args.drop_pair)])
             if args.publish_events:

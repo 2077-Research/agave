@@ -41,7 +41,7 @@ pub(super) fn live_ledger(path: &Path, secondary: PathBuf) -> Result<Blockstore>
     )?)
 }
 
-const MAX_FRAME: usize = 128 * 1024 * 1024;
+pub(super) const MAX_FRAME: usize = 128 * 1024 * 1024;
 fn stream_timeout(stream: &TcpStream) -> Result<()> {
     let limit = Some(Duration::from_secs(8));
     stream.set_read_timeout(limit)?;
@@ -476,14 +476,14 @@ pub fn publish_checkpoints(
 }
 
 #[cfg(unix)]
-fn finality_socket(path: &Path) -> std::io::Result<std::os::unix::net::UnixDatagram> {
+pub(super) fn event_socket(path: &Path) -> std::io::Result<std::os::unix::net::UnixDatagram> {
     use std::{
         io::ErrorKind,
         os::unix::{fs::FileTypeExt, net::UnixDatagram},
     };
 
     // This path belongs to the source sidecar in the validator's private working directory.
-    let socket = match UnixDatagram::bind(path) {
+    match UnixDatagram::bind(path) {
         Err(error)
             if error.kind() == ErrorKind::AddrInUse
                 && fs::symlink_metadata(path)?.file_type().is_socket()
@@ -492,12 +492,10 @@ fn finality_socket(path: &Path) -> std::io::Result<std::os::unix::net::UnixDatag
                     .is_err_and(|err| err.kind() == ErrorKind::ConnectionRefused) =>
         {
             fs::remove_file(path)?;
-            UnixDatagram::bind(path)?
+            UnixDatagram::bind(path)
         }
-        result => result?,
-    };
-    socket.set_read_timeout(Some(Duration::from_millis(25)))?;
-    Ok(socket)
+        result => result,
+    }
 }
 
 fn publish_inner(
@@ -514,7 +512,13 @@ fn publish_inner(
     let mut store = live_ledger(ledger, dir.join("reader"))?;
     let mut scanned = head.slot;
     #[cfg(unix)]
-    let events = events.map(finality_socket).transpose()?;
+    let events = events
+        .map(|path| {
+            let socket = event_socket(path)?;
+            socket.set_read_timeout(Some(Duration::from_millis(25)))?;
+            Ok::<_, std::io::Error>(socket)
+        })
+        .transpose()?;
     #[cfg(not(unix))]
     ensure!(
         events.is_none(),

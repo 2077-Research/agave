@@ -265,7 +265,7 @@ fn main() -> Result<()> {
             let proofs = state.join("proofs");
             network::proof_server(a[4].parse()?, proofs.clone())?;
             let k: usize = a[5].parse()?;
-            let pair_peers = env::var("AGAVE_PAIR_PEERS").ok();
+            let pair_peers = checkpoint::pair::Peers::configured()?;
             let compact = pair_peers.is_some() || env::var_os("AGAVE_TURBINE_PUBLISH").is_some();
             let receipts = env::var("AGAVE_CERT_LISTEN").ok();
             if let Some(addr) = &receipts {
@@ -283,16 +283,14 @@ fn main() -> Result<()> {
                 )?;
             }
             if let Some(peers) = pair_peers {
-                let peers: Vec<SocketAddr> = peers
-                    .split(',')
-                    .filter(|peer| !peer.is_empty())
-                    .map(str::parse)
-                    .collect::<Result<_, _>>()?;
                 if !peers.is_empty() {
                     let ledger = ledger.clone();
                     let secondary = state.join("pair-reader");
+                    let events = env::var_os("AGAVE_PAIR_EVENTS").map(PathBuf::from);
                     thread::spawn(move || {
-                        if let Err(error) = checkpoint::pair::publish(&ledger, &secondary, peers) {
+                        if let Err(error) = checkpoint::pair::publish(
+                            &ledger, &secondary, peers, events.as_deref(),
+                        ) {
                             eprintln!("paired publication failed: {error:#}");
                             std::process::exit(1);
                         }

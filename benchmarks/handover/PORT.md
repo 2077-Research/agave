@@ -1,6 +1,10 @@
 # Agave paired delivery and checkpoint repair
 
-Paired transport gives each WAN validator one configured LAN sender. A sender forwards complete leader-signed originals from its local Agave ledger before it needs a LAN certificate. WAN validators authenticate the exact block, retain it durably, and replay it through the existing source path. Each pair has a bounded send queue. An original that misses the direct path can arrive through exact-block repair from another WAN validator. Native LAN Turbine continues to distribute within the primary committee.
+Paired transport gives each WAN validator one configured LAN sender. A sender forwards complete leader-signed originals from its local Agave ledger before it needs a LAN certificate. By default the paired launcher uses Agave's Quinn and TLS stack on a dedicated QUIC endpoint. Each original uses a bidirectional stream on the persistent pair connection. Both peers check the configured validator identity, and the WAN sends its receipt on that stream after authenticating and durably retaining the exact original. The sender retries unacknowledged blocks after reconnecting. Queued and unacknowledged payloads share a per-peer byte limit. An original that misses the direct path can arrive through exact-block repair from another WAN validator. Use `--pair-protocol tcp` for the pipelined TCP comparison.
+
+The paired launcher forwards Agave's completed-slot notifications to the local sidecar. It refreshes the ledger secondary and queues the exact block ID. Startup and one-second recovery scans cover the unrooted window and the 64 slots behind the last root. These scans can retry a notice that was missed or an original that hit a full send queue. For manual launches, set `AGAVE_PAIR_EVENTS` to the same local Unix socket path for the LAN validator and its sidecar.
+
+For a manual QUIC pair, the LAN sidecar uses `AGAVE_PAIR_QUIC_PEERS` with comma-separated `pubkey@address:port` entries. The WAN validator uses `AGAVE_PAIR_LISTEN` as its UDP bind address and `AGAVE_PAIR_QUIC_SOURCE` as the expected LAN identity. Both use `AGAVE_PAIR_QUIC_KEYPAIR` with the path to their own validator identity.
 
 Certified offers travel separately. The LAN source sidecar can publish from a validated native finality event once it has the required block ancestry. It also scans the rooted ledger to catch up after startup or missed events. WAN validators can fetch an offer from their peers by exact application parent. A peer serves an offer after local replay and checks complete. If an offer stays missing, a background worker can request the seal from a LAN publisher's archive even after its push cursor has advanced. The WAN leader can use a ready offer for its current parent, and every protective vote still passes native admission.
 
@@ -20,7 +24,7 @@ A cutoff after the early-proposal change produced 24 single-block checkpoints wi
 
 ## Loopback results
 
-The measurements below are from the original paired delivery evaluation.
+The measurements below are from the original paired delivery evaluation, which used TCP for paired originals.
 
 With seed 2077 and a 12-second stall window, voter 4 was the sole direct recipient of the trailing checkpoint offer in both trials. Voter 1 fetched the offer after the cut and finalized it at native slot 18. Voter 4's next turn was slot 44. Verified takeover took 13.17 and 13.28 seconds from the cut. The two clients verified execution in the first recovery successor at 13.66 and 13.79 seconds. All five WAN voters converged to that successor in each trial. The previous isolated-offer fixture observed a 22.48-second takeover when voter 4 carried the checkpoint in its own slot-52 window. [Prior isolated trial](README.md)
 
@@ -59,7 +63,7 @@ python3 "$package/handover.py" "$work/combined" \
     --uncoordinated --race-seal --offer-voter 4 --repair-offers --transport paired --publish-events \
     --require-early-proposal --stall-ms 12000 --seed 2077 --trials 1
 python3 "$package/handover.py" "$work/paired" \
-    --transport paired --repair-offers --site-bps 100000000 --seed 2077 --stall-ms 2000 --trials 2
+    --transport paired --pair-protocol tcp --repair-offers --site-bps 100000000 --seed 2077 --stall-ms 2000 --trials 2
 python3 "$package/handover.py" "$work/turbine" \
     --transport turbine --repair-offers --site-bps 100000000 --seed 2077 --stall-ms 2000 --trials 2
 python3 "$package/handover.py" "$work/pair-out" \
