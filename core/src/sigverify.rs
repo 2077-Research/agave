@@ -145,6 +145,18 @@ impl SigVerifyWorkerPool {
         sharable_banks: &SharableBanks,
         state: &SigVerifyWorkerState,
     ) -> bool {
+        let working_bank = sharable_banks.working();
+        if let Some(policy) = working_bank.rc.checkpoints.get() {
+            if policy.recovery_bank().is_some() {
+                for packet in batch.iter() {
+                    if let Some(wire) = packet.data(..) {
+                        let _ = policy.submit_recovery_transaction(wire.to_vec());
+                    }
+                }
+            }
+            return true;
+        }
+
         let batch_len = batch.len();
         state.stats.total_batches.fetch_add(1, Ordering::Relaxed);
         state
@@ -169,8 +181,6 @@ impl SigVerifyWorkerPool {
         if discard_or_dedup_fail as usize == batch_len {
             return true;
         }
-
-        let working_bank = sharable_banks.working();
 
         if let Some(floor) = state.priority_floor.as_ref() {
             let floor = floor.get();

@@ -154,7 +154,12 @@ fn read_offer_reply(mut reply: impl Read) -> Result<std::result::Result<Block, D
     Ok(Err(wincode::deserialize_exact(&bytes)?))
 }
 
-fn repair_offers(replica: &Arc<Replica>, listen: SocketAddr, peers: Vec<SocketAddr>) -> Result<()> {
+fn repair_offers(
+    replica: &Arc<Replica>,
+    listen: SocketAddr,
+    peers: Vec<SocketAddr>,
+    sources: Vec<SocketAddr>,
+) -> Result<()> {
     ensure!(
         replica.custody.is_some(),
         "checkpoint offer repair requires streamed originals"
@@ -173,15 +178,25 @@ fn repair_offers(replica: &Arc<Replica>, listen: SocketAddr, peers: Vec<SocketAd
             ready.as_ref().map_or(&[], |offer| offer.bytes.as_slice()),
         )
     })?;
-    for peer in peers {
+    for (peer, is_source) in peers
+        .into_iter()
+        .map(|peer| (peer, false))
+        .chain(sources.into_iter().map(|peer| (peer, true)))
+    {
         let replica = Arc::downgrade(replica);
+        let (interval, event) = if is_source {
+            (Duration::from_millis(500), "offer-rerequested")
+        } else {
+            (Duration::from_millis(30), "offer-repaired")
+        };
         #[cfg(feature = "handover-test")]
         let start = std::env::var_os("AGAVE_TEST_OFFER_REPAIR_START").map(PathBuf::from);
         thread::Builder::new()
             .name("offer-repair".into())
             .spawn(move || {
+                let mut previous_gaps = Vec::new();
                 loop {
-                    thread::sleep(Duration::from_millis(30));
+                    thread::sleep(interval);
                     let Some(replica) = replica.upgrade() else {
                         break;
                     };
@@ -189,8 +204,17 @@ fn repair_offers(replica: &Arc<Replica>, listen: SocketAddr, peers: Vec<SocketAd
                     if start.as_ref().is_some_and(|gate| !gate.exists()) {
                         continue;
                     }
-                    for parent in replica.offer_parents() {
-                        if replica.ready_offer(parent).is_some() {
+                    let mut gaps = replica.missing_offer_parents();
+                    if is_source {
+                        // Give direct delivery and WAN repair time to fill new gaps.
+                        // A locally retained offer can wait for original replay.
+                        let offers = replica.offers.lock().unwrap();
+                        gaps.retain(|parent| !offers.contains_key(parent));
+                    }
+                    for &parent in &gaps {
+                        if (is_source && !previous_gaps.contains(&parent))
+                            || replica.ready_offer(parent).is_some()
+                        {
                             continue;
                         }
                         let retrieve = || -> Result<()> {
@@ -201,7 +225,7 @@ fn repair_offers(replica: &Arc<Replica>, listen: SocketAddr, peers: Vec<SocketAd
                             socket.write_all(&wincode::serialize(&parent)?)?;
                             let raw = read_frame_limit(&mut socket, MAX_SEAL)?;
                             if !raw.is_empty() {
-                                receive_offer(&replica, parent, raw, "offer-repaired")?;
+                                receive_offer(&replica, parent, raw, event)?;
                             }
                             Ok(())
                         };
@@ -210,6 +234,7 @@ fn repair_offers(replica: &Arc<Replica>, listen: SocketAddr, peers: Vec<SocketAd
                             break;
                         }
                     }
+                    previous_gaps = gaps;
                 }
             })?;
     }
@@ -696,12 +721,16 @@ pub fn configured_replica() -> Option<std::sync::Arc<crate::validator::Checkpoin
         }
         let replica = Arc::new(replica);
         if let Ok(listen) = env::var("AGAVE_OFFER_LISTEN") {
-            let peers = env::var("AGAVE_OFFER_PEERS")?
-                .split(',')
-                .filter(|peer| !peer.is_empty())
-                .map(str::parse)
-                .collect::<Result<_, _>>()?;
-            repair_offers(&replica, listen.parse()?, peers)?;
+            let addresses = |value: &str| {
+                value
+                    .split(',')
+                    .filter(|peer| !peer.is_empty())
+                    .map(str::parse)
+                    .collect::<Result<Vec<SocketAddr>, _>>()
+            };
+            let peers = addresses(&env::var("AGAVE_OFFER_PEERS")?)?;
+            let sources = addresses(&env::var("AGAVE_OFFER_SOURCES").unwrap_or_default())?;
+            repair_offers(&replica, listen.parse()?, peers, sources)?;
         }
         let inbox = replica.clone();
         #[cfg(feature = "handover-test")]
@@ -752,6 +781,7 @@ pub fn configured_replica() -> Option<std::sync::Arc<crate::validator::Checkpoin
                             .accept_observation(&ballot)?;
                     }
                     1 => {
+                        receiver.recovery_bank_at(None)?;
                         let mut head = [0; 40];
                         s.read_exact(&mut head)?;
                         let result = receiver.submit_send(wincode::deserialize_exact(&head)?, read_frame(s)?);

@@ -305,6 +305,10 @@ fn main() -> Result<()> {
                 } else {
                     state.join("checkpoints")
                 };
+                if compact && let Ok(listen) = env::var("AGAVE_OFFER_LISTEN") {
+                    // Serve archived seals by exact parent, independently of the push cursor.
+                    network::proof_server(listen.parse()?, out.clone())?;
+                }
                 let peers = a[6..]
                     .iter()
                     .map(|host| host.parse())

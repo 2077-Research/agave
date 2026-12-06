@@ -563,7 +563,7 @@ if __name__=="__main__":
                         help="require hard execution receipts in every 10-second window of a 90-second unpaced run")
     parser.add_argument("--restart",action="store_true")
     parser.add_argument("--offline-voter",action="store_true",help="stop WAN voter 3 during both recovery payments")
-    parser.add_argument("--repair-offers",action="store_true",help="allow WAN peers to serve certified checkpoint offers")
+    parser.add_argument("--repair-offers",action="store_true",help="repair missing offers from WAN peers and LAN archives")
     parser.add_argument("--require-early-proposal",action="store_true",
                         help="verify that the repaired offer entered its native proposal before the block timeout")
     parser.add_argument("--transport",choices=("turbine","paired"),default="turbine")

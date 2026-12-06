@@ -284,6 +284,88 @@ mod tests {
     }
 
     #[test]
+    fn wan_tpu_waits_for_recovery_and_never_forwards_to_native_banking() {
+        use {
+            agave_votor_messages::consensus_message::Block,
+            solana_runtime::checkpoint::CheckpointPolicy, solana_signature::Signature, std::io,
+        };
+
+        #[derive(Debug)]
+        struct Recovery {
+            ready: AtomicBool,
+            bank: Arc<Bank>,
+            checked: Sender<bool>,
+            submitted: Sender<Vec<u8>>,
+        }
+
+        impl CheckpointPolicy for Recovery {
+            fn activation_slot(&self) -> u64 {
+                1
+            }
+            fn propose(&self, _: Block) -> Vec<u8> {
+                Vec::new()
+            }
+            fn protect(&self, _: Block) -> bool {
+                true
+            }
+            fn finalized(&self, _: Block) {}
+
+            fn recovery_bank(&self) -> Option<Arc<Bank>> {
+                let ready = self.ready.load(Ordering::Acquire);
+                self.checked.send(ready).unwrap();
+                ready.then(|| self.bank.clone())
+            }
+
+            fn submit_recovery_transaction(&self, wire: Vec<u8>) -> io::Result<Signature> {
+                self.submitted.send(wire).unwrap();
+                Ok(Signature::default())
+            }
+        }
+
+        let genesis = create_genesis_config(1).genesis_config;
+        let (bank, forks) = Bank::new_with_bank_forks_for_tests(&genesis);
+        let (checked, checks) = bounded(2);
+        let (submitted, submissions) = bounded(2);
+        let policy = Arc::new(Recovery {
+            ready: AtomicBool::new(false),
+            bank: Arc::new(Bank::new_for_tests(&genesis)),
+            checked,
+            submitted,
+        });
+        bank.rc.checkpoints.set(policy.clone()).unwrap();
+        let (packets, packet_r) = agave_wake_channel::bounded(2);
+        let (verified_s, verified_r) = banking_channels::channel_for_test();
+        let (forward_s, forward_r) = bounded(2);
+        let stage = SigVerifyStage::new(
+            packet_r,
+            verified_s,
+            forward_s,
+            NonZeroUsize::MIN,
+            true,
+            forks.read().unwrap().sharable_banks(),
+            None,
+        );
+        let packet_s = packets;
+        let transaction = test_tx_v1();
+        let mut batches = to_packet_batches(&[transaction.clone(), transaction.clone()], 1);
+        packet_s.send(batches.pop().unwrap()).unwrap();
+        assert!(!checks.recv_timeout(Duration::from_secs(2)).unwrap());
+        assert!(submissions.is_empty());
+
+        policy.ready.store(true, Ordering::Release);
+        packet_s.send(batches.pop().unwrap()).unwrap();
+        assert!(checks.recv_timeout(Duration::from_secs(2)).unwrap());
+        assert_eq!(
+            submissions.recv_timeout(Duration::from_secs(2)).unwrap(),
+            wincode::serialize(&transaction).unwrap(),
+        );
+        drop(packet_s);
+        stage.join().unwrap();
+        assert!(verified_r.is_empty());
+        assert!(forward_r.is_empty());
+    }
+
+    #[test]
     fn test_sigverify_stage_with_same_tx() {
         test_sigverify_stage(true)
     }

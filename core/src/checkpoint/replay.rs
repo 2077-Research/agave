@@ -521,8 +521,13 @@ impl Worker {
     }
 }
 
-/// The hard cursor and original files are durable before the background writer
-/// advances the replay ledger. Complete an interrupted write from that cursor.
+/// Finish an interrupted write to the source replay ledger from the durable hard cursor.
+///
+/// Replay can make a checkpoint eligible for voting before the originals
+/// directory has synced. Recovery from local disk loss assumes a reachable
+/// honest peer retains each missing original by its exact block ID. If an
+/// original is missing at startup, this restore requests asynchronous repair
+/// and returns the read error.
 pub(super) fn restore_source(replay: &PrimaryReplay, custody: &Custody, last: Block) -> Result<()> {
     let mut cursor = last;
     let mut chain = Vec::new();
@@ -566,58 +571,90 @@ mod tests {
         std::time::Instant,
     };
 
-    #[test]
-    fn expired_batch_waits_for_its_exact_range_to_finish_replay() -> Result<()> {
-        let dir = tempfile::tempdir()?;
+    fn adaptive_replica(dir: &Path, blocks: u32) -> Result<Replica> {
         let genesis = solana_ledger::genesis_utils::create_genesis_config(100_000_000);
-        let genesis_path = dir.path().join("genesis");
+        let genesis_path = dir.join("genesis");
         solana_ledger::blockstore::create_new_ledger(
             &genesis_path,
             &genesis.genesis_config,
             solana_genesis_utils::MAX_GENESIS_ARCHIVE_UNPACKED_SIZE,
             Default::default(),
         )?;
-        let replay = PrimaryReplay::from_genesis(&genesis_path, &dir.path().join("replay"))?;
-        let anchor = replay.anchor();
-        let wan = Arc::new(Blockstore::open(&dir.path().join("wan"))?);
-        let mut replica = Replica::new(1, wan, dir.path().join("custody"), replay)?;
+        let replay = PrimaryReplay::from_genesis(&genesis_path, &dir.join("replay"))?;
+        let wan = Arc::new(Blockstore::open(&dir.join("wan"))?);
+        let mut replica = Replica::new(1, wan, dir.join("custody"), replay)?;
         let (wake, _requests) = crossbeam_channel::bounded(1);
-        let states = Arc::new(Mutex::new(BTreeMap::new()));
         replica.source = Some(SourceReplay {
-            states: states.clone(),
+            states: Arc::default(),
             wake,
             finality: Arc::default(),
         });
         replica.cadence = Some(Cadence {
-            blocks: 8,
+            blocks,
             age: Duration::from_millis(450),
         });
+        Ok(replica)
+    }
 
-        let offer = |parent, last| -> Result<()> {
-            let bytes = Arc::new(
-                Seal {
-                    parent,
-                    last,
-                    count: 1,
-                    certificate: BlockFinalizationCert::new_for_tests(),
-                }
-                .encode()?,
-            );
-            assert_eq!(
-                replica.offer(parent, last, bytes.clone()),
-                OfferDecision::Retained
-            );
+    fn offer(replica: &Replica, parent: Block, last: Block, ready: bool) -> Result<()> {
+        let bytes = Arc::new(
+            Seal {
+                parent,
+                last,
+                count: 1,
+                certificate: BlockFinalizationCert::new_for_tests(),
+            }
+            .encode()?,
+        );
+        assert_eq!(
+            replica.offer(parent, last, bytes.clone()),
+            OfferDecision::Retained
+        );
+        if ready {
+            let states = &replica.source.as_ref().unwrap().states;
             states.lock().unwrap().insert(
                 (parent, solana_sha256_hasher::hash(&bytes)),
                 State::Ready(last, None),
             );
-            Ok(())
-        };
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn adaptive_repair_follows_ready_offers_before_native_admission() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut replica = adaptive_replica(dir.path(), 3)?;
+        let anchor = replica.replay.lock().unwrap().anchor();
         let first = Block::new_unique(anchor.slot + 1);
         let second = Block::new_unique(first.slot + 1);
         let third = Block::new_unique(second.slot + 1);
-        offer(anchor, first)?;
-        offer(first, second)?;
+
+        assert_eq!(replica.missing_offer_parents(), vec![anchor]);
+        offer(&replica, anchor, first, true)?;
+        assert_eq!(replica.missing_offer_parents(), vec![first]);
+        offer(&replica, first, second, true)?;
+        assert_eq!(replica.missing_offer_parents(), vec![second]);
+        offer(&replica, second, third, false)?;
+        assert_eq!(replica.missing_offer_parents(), vec![second]);
+        assert!(replica.history.lock().unwrap().blocks.is_empty());
+
+        replica.cadence.as_mut().unwrap().blocks = 2;
+        assert!(replica.missing_offer_parents().is_empty());
+        replica.cadence = None;
+        assert!(replica.missing_offer_parents().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn expired_batch_waits_for_its_exact_range_to_finish_replay() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let replica = adaptive_replica(dir.path(), 8)?;
+        let anchor = replica.replay.lock().unwrap().anchor();
+        let first = Block::new_unique(anchor.slot + 1);
+        let second = Block::new_unique(first.slot + 1);
+        let third = Block::new_unique(second.slot + 1);
+        offer(&replica, anchor, first, true)?;
+        offer(&replica, first, second, true)?;
         replica.offers.lock().unwrap().get_mut(&anchor).unwrap()[0].received =
             Instant::now() - Duration::from_secs(1);
 
@@ -629,8 +666,9 @@ mod tests {
         let seal = Seal::decode(&chosen)?.unwrap();
         assert_eq!((seal.parent, seal.last, seal.count), (anchor, second, 2));
 
-        offer(second, third)?;
+        offer(&replica, second, third, true)?;
         assert!(matches!(select(), Checkpoint::Waiting));
+        let states = &replica.source.as_ref().unwrap().states;
         states.lock().unwrap().insert(
             (anchor, solana_sha256_hasher::hash(&chosen)),
             State::Ready(second, None),

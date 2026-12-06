@@ -141,8 +141,12 @@ def setup(args):
                         # Exercise WAN repair when this direct LAN path is unavailable.
                         spec["originals"] = [address(p, 9) for p in peers["wan"] if p != peer]
                 if role=="wan":spec["stream_key"]=roster[i].split()[0]
-                if role == "wan" and getattr(args, "repair_offers", False):
-                    spec["offer_peers"] = [address(p, OFFER_PORT) for p in peers["wan"] if p != peer]
+                if getattr(args, "repair_offers", False):
+                    if role == "wan":
+                        spec["offer_peers"] = [address(p, OFFER_PORT) for p in peers["wan"] if p != peer]
+                        spec["offer_sources"] = [address(p, OFFER_PORT) for p in peers["primary"]]
+                    else:
+                        spec["serve_offers"] = True
                 (node/"node.json").write_text(json.dumps(spec,indent=2))
     (client/"peers.json").write_text(json.dumps({t:peers[t] for t in tiers}))
     if load_accounts:
@@ -161,6 +165,8 @@ def node(path):
           "--no-genesis-fetch","--no-snapshot-fetch","--no-snapshots","--no-os-network-limits-test","--no-port-check","--log","-"]
     if spec["index"]: args+=["--entrypoint",spec["entrypoint"]]
     env=dict(os.environ)
+    if spec.get("serve_offers"):
+        env["AGAVE_OFFER_LISTEN"] = address(peer, OFFER_PORT)
     if spec.get("check_stream") and wan:
         env["AGAVE_STREAM_TRACE"]="1"
     if spec.get("receipts"):
@@ -182,7 +188,8 @@ def node(path):
                    AGAVE_CHECKPOINT_LISTEN=address(peer,6))
         if "offer_peers" in spec:
             env.update(AGAVE_OFFER_LISTEN=address(peer, OFFER_PORT),
-                       AGAVE_OFFER_PEERS=",".join(spec["offer_peers"]))
+                       AGAVE_OFFER_PEERS=",".join(spec["offer_peers"]),
+                       AGAVE_OFFER_SOURCES=",".join(spec.get("offer_sources", [])))
         if spec.get("checkpoint_age_ms"):
             env.update(AGAVE_CHECKPOINT_AGE_MS=str(spec["checkpoint_age_ms"]),
                        AGAVE_CHECKPOINT_MAX_BLOCKS=str(spec["batch"]))

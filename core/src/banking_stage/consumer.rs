@@ -189,6 +189,28 @@ impl Consumer {
         pre_results: impl Iterator<Item = Result<(), TransactionError>>,
         flags: &ExecutionFlags,
     ) -> ProcessTransactionBatchOutput {
+        if !flags.simulate && bank.is_checkpoint_carrier() {
+            return ProcessTransactionBatchOutput {
+                cost_model_throttled_transactions_count: 0,
+                cost_model_us: 0,
+                execute_and_commit_transactions_output: ExecuteAndCommitTransactionsOutput {
+                    transaction_counts: LeaderProcessedTransactionCounts {
+                        attempted_processing_count: txs.len() as u64,
+                        ..LeaderProcessedTransactionCounts::default()
+                    },
+                    retryable_transaction_indexes: Vec::new(),
+                    commit_transactions_result: Ok(vec![
+                        CommitTransactionDetails::NotCommitted(
+                            TransactionError::CommitCancelled
+                        );
+                        txs.len()
+                    ]),
+                    execute_and_commit_timings: LeaderExecuteAndCommitTimings::default(),
+                    error_counters: TransactionErrorMetrics::default(),
+                },
+            };
+        }
+
         if flags.simulate {
             let batch =
                 TransactionBatch::new(pre_results.collect(), bank, OwnedOrBorrowed::Borrowed(txs));

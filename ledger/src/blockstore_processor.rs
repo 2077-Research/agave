@@ -1488,6 +1488,9 @@ pub fn confirm_slot(
         match component {
             ParsedBlockComponent::EntryBatch(entries) => {
                 let slot_full = slot_full && ix == last_entry_batch_index.unwrap();
+                if bank.is_checkpoint_carrier() && entries.iter().any(|entry| !entry.is_tick()) {
+                    return Err(BlockComponentProcessorError::CheckpointCarrierTransactions.into());
+                }
 
                 // Skip block component validation for genesis block. Slot 0 is handled specially,
                 // since it won't have the required block markers.

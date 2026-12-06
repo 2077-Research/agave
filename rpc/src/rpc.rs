@@ -63,6 +63,7 @@ use {
     solana_runtime::{
         bank::{Bank, MAX_LEADER_SCHEDULE_STAKES, TransactionSimulationResult},
         bank_forks::BankForks,
+        checkpoint::CheckpointPolicy,
         commitment::{BlockCommitmentArray, BlockCommitmentCache},
         epoch_stakes::{BLSPubkeyStakeEntry, VersionedEpochStakes},
         prioritization_fee_cache::PrioritizationFeeCache,
@@ -286,12 +287,37 @@ impl JsonRpcRequestProcessor {
 }
 
 impl JsonRpcRequestProcessor {
+    fn checkpoint_policy(&self) -> Option<Arc<dyn CheckpointPolicy>> {
+        self.bank_forks
+            .read()
+            .unwrap()
+            .root_bank()
+            .rc
+            .checkpoints
+            .get()
+            .cloned()
+    }
+
+    fn transaction_bank(&self, config: RpcContextConfig) -> Result<Arc<Bank>> {
+        let Some(policy) = self.checkpoint_policy() else {
+            return self.get_bank_with_config(config);
+        };
+        let bank = policy.recovery_bank().ok_or_else(|| Error {
+            message: "WAN recovery is inactive".into(),
+            ..Error::invalid_request()
+        })?;
+        Self::check_context_slot(bank, config.min_context_slot)
+    }
+
     fn get_bank_with_config(&self, config: RpcContextConfig) -> Result<Arc<Bank>> {
         let RpcContextConfig {
             commitment,
             min_context_slot,
         } = config;
-        let bank = self.bank(commitment)?;
+        Self::check_context_slot(self.bank(commitment)?, min_context_slot)
+    }
+
+    fn check_context_slot(bank: Arc<Bank>, min_context_slot: Option<Slot>) -> Result<Arc<Bank>> {
         if let Some(min_context_slot) = min_context_slot
             && bank.slot() < min_context_slot
         {
@@ -2112,7 +2138,7 @@ impl JsonRpcRequestProcessor {
     }
 
     fn get_latest_blockhash(&self, config: RpcContextConfig) -> Result<RpcResponse<RpcBlockhash>> {
-        let bank = self.get_bank_with_config(config)?;
+        let bank = self.transaction_bank(config)?;
         let blockhash = bank.last_blockhash();
         let last_valid_block_height = bank
             .get_blockhash_last_valid_block_height(&blockhash)
@@ -2131,7 +2157,7 @@ impl JsonRpcRequestProcessor {
         blockhash: &Hash,
         config: RpcContextConfig,
     ) -> Result<RpcResponse<bool>> {
-        let bank = self.get_bank_with_config(config)?;
+        let bank = self.transaction_bank(config)?;
         let is_valid = bank.is_blockhash_valid(blockhash);
         Ok(new_response(&bank, is_valid))
     }
@@ -2317,6 +2343,13 @@ fn _send_transaction(
     durable_nonce_info: Option<(Pubkey, Hash)>,
     max_retries: Option<usize>,
 ) -> Result<String> {
+    if let Some(policy) = meta.checkpoint_policy() {
+        return policy
+            .submit_recovery_transaction(wire_transaction)
+            .map(|signature| signature.to_string())
+            .map_err(|err| Error::invalid_params(err.to_string()));
+    }
+
     let transaction_info = TransactionInfo::new(
         message_hash,
         signature,
@@ -3275,7 +3308,10 @@ pub mod rpc_full {
             let pubkey = verify_pubkey(&pubkey_str)?;
 
             let config = config.unwrap_or_default();
-            let bank = meta.bank(config.commitment)?;
+            let bank = meta.transaction_bank(RpcContextConfig {
+                commitment: config.commitment,
+                min_context_slot: None,
+            })?;
 
             let blockhash = if let Some(blockhash) = config.recent_blockhash {
                 verify_hash(&blockhash)?
@@ -3349,7 +3385,7 @@ pub mod rpc_full {
             } else {
                 preflight_commitment.map(|commitment| CommitmentConfig { commitment })
             };
-            let preflight_bank = &*meta.get_bank_with_config(RpcContextConfig {
+            let preflight_bank = &*meta.transaction_bank(RpcContextConfig {
                 commitment: preflight_commitment,
                 min_context_slot,
             })?;
@@ -3502,7 +3538,7 @@ pub mod rpc_full {
                 SanitizedTransactionView::try_new_sanitized(wire_transaction)
                     .map_err(map_transaction_view_error)?;
 
-            let bank = &*meta.get_bank_with_config(RpcContextConfig {
+            let bank = &*meta.transaction_bank(RpcContextConfig {
                 commitment,
                 min_context_slot,
             })?;
@@ -7141,6 +7177,92 @@ pub mod tests {
         let json: Value = serde_json::from_str(&res.unwrap()).unwrap();
         let error = &json["error"];
         assert_eq!(error["code"], ErrorCode::InvalidParams.code());
+    }
+
+    #[test]
+    fn wan_rpc_rejects_submission_until_recovery() {
+        use agave_votor_messages::consensus_message::Block;
+
+        #[derive(Debug)]
+        struct Recovery {
+            ready: AtomicBool,
+            bank: Arc<Bank>,
+            submitted: Sender<Vec<u8>>,
+            signature: Signature,
+        }
+
+        impl CheckpointPolicy for Recovery {
+            fn activation_slot(&self) -> u64 {
+                1
+            }
+            fn propose(&self, _: Block) -> Vec<u8> {
+                Vec::new()
+            }
+            fn protect(&self, _: Block) -> bool {
+                true
+            }
+            fn finalized(&self, _: Block) {}
+
+            fn recovery_bank(&self) -> Option<Arc<Bank>> {
+                self.ready
+                    .load(Ordering::Acquire)
+                    .then(|| self.bank.clone())
+            }
+
+            fn submit_recovery_transaction(&self, wire: Vec<u8>) -> std::io::Result<Signature> {
+                self.submitted.send(wire).unwrap();
+                Ok(self.signature)
+            }
+        }
+
+        let rpc = RpcHandler::start();
+        let genesis = create_genesis_config(TEST_MINT_LAMPORTS);
+        let bank = Arc::new(Bank::new_for_tests(&genesis.genesis_config));
+        bank.freeze();
+        let tx = system_transaction::transfer(
+            &genesis.mint_keypair,
+            &Pubkey::new_unique(),
+            42,
+            bank.last_blockhash(),
+        );
+        let (submitted, submissions) = unbounded();
+        let policy = Arc::new(Recovery {
+            ready: AtomicBool::new(false),
+            bank,
+            submitted,
+            signature: tx.signatures[0],
+        });
+        rpc.bank_forks
+            .read()
+            .unwrap()
+            .root_bank()
+            .rc
+            .checkpoints
+            .set(policy.clone())
+            .unwrap();
+        let wire = wincode::serialize(&tx).unwrap();
+        let request = create_test_request(
+            "sendTransaction",
+            Some(json!([BASE64_STANDARD.encode(&wire), {
+                "encoding": "base64", "skipPreflight": true
+            }])),
+        );
+        let (_, message) = parse_failure_response(rpc.handle_request_sync(request.clone()));
+        assert_eq!(message, "WAN recovery is inactive");
+        assert!(submissions.is_empty());
+
+        policy.ready.store(true, Ordering::Release);
+        let response = serde_json::to_value(rpc.handle_request_sync(request)).unwrap();
+        assert_eq!(response["result"], json!(policy.signature.to_string()));
+        assert_eq!(submissions.try_recv().unwrap(), wire);
+        assert_eq!(
+            rpc.meta
+                .get_latest_blockhash(RpcContextConfig::default())
+                .unwrap()
+                .value
+                .blockhash,
+            policy.bank.last_blockhash().to_string()
+        );
     }
 
     #[test]

@@ -211,13 +211,31 @@ impl Replica {
         })
     }
     pub fn submit_send(&self, parent: Block, wire: Vec<u8>) -> Result<()> {
-        let bank = self
-            .banks
+        self.queue_recovery_transaction(Some(parent), wire)?;
+        Ok(())
+    }
+
+    fn recovery_bank_at(&self, parent: Option<Block>) -> Result<recovery::ApplicationBank> {
+        let history = self.history.lock().unwrap();
+        let root = history
+            .root
+            .map(|root| history.blocks[&root])
+            .filter(|state| state.recovering)
+            .context("WAN recovery is inactive")?;
+        self.banks
             .lock()
             .unwrap()
-            .get(&parent)
+            .get(&parent.unwrap_or(root.head))
             .cloned()
-            .context("unknown application parent")?;
+            .context("unknown application parent")
+    }
+
+    fn queue_recovery_transaction(
+        &self,
+        parent: Option<Block>,
+        wire: Vec<u8>,
+    ) -> Result<solana_signature::Signature> {
+        let bank = self.recovery_bank_at(parent)?;
         let sig =
             recovery::check_input(&bank, &wire, TransactionVerificationMode::FullVerification)?;
         let mut pool = self.sends.lock().unwrap();
@@ -225,13 +243,13 @@ impl Replica {
             if pool.len() >= crate::banking_stage::TOTAL_BUFFERED_PACKETS {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::WouldBlock,
-                    "native transaction buffer is full",
+                    "recovery transaction buffer is full",
                 )
                 .into());
             }
             pool.insert(sig, Arc::new(wire));
         }
-        Ok(())
+        Ok(sig)
     }
     fn offer(&self, parent: Block, last: Block, bytes: Arc<Vec<u8>>) -> OfferDecision {
         let history = self.history.lock().unwrap();
@@ -370,7 +388,7 @@ impl Replica {
         Checkpoint::Waiting
     }
 
-    fn offer_parents(&self) -> Vec<Block> {
+    fn missing_offer_parents(&self) -> Vec<Block> {
         let history = self.history.lock().unwrap();
         let root = history.root.map(|root| history.blocks[&root]);
         if root.is_some_and(|state| state.recovering) {
@@ -383,7 +401,24 @@ impl Replica {
                 parents.push(state.head);
             }
         }
-        parents
+        drop(history);
+
+        // Adaptive batches follow ready one-block offers beyond the native
+        // history. Repair the first gap on each chain, up to one batch.
+        let limit = self.cadence.as_ref().map_or(1, |cadence| cadence.blocks);
+        let mut missing = Vec::new();
+        for mut parent in parents {
+            for _ in 0..limit {
+                let Some(offer) = self.ready_offer(parent) else {
+                    if !missing.contains(&parent) {
+                        missing.push(parent);
+                    }
+                    break;
+                };
+                parent = offer.last;
+            }
+        }
+        missing
     }
     fn admit(&self, block: Block) -> Result<()> {
         let mut history = self.history.lock().unwrap();
@@ -743,6 +778,18 @@ impl Replica {
     }
 }
 impl CheckpointPolicy for Replica {
+    fn recovery_bank(&self) -> Option<Arc<solana_runtime::bank::Bank>> {
+        self.recovery_bank_at(None).ok().map(|bank| bank.bank())
+    }
+
+    fn submit_recovery_transaction(
+        &self,
+        wire: Vec<u8>,
+    ) -> std::io::Result<solana_signature::Signature> {
+        self.queue_recovery_transaction(None, wire)
+            .map_err(std::io::Error::other)
+    }
+
     fn checkpoint_delay(&self, parent: Block) -> Option<Duration> {
         let mut history = self.history.lock().unwrap();
         let head = if parent.slot < self.start {
@@ -1020,7 +1067,6 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(2));
         };
         let takeover = wan_effect(&wan, Block::default(), control::ENTER, anchor, &cert);
-        replica.apply_finalized(takeover).unwrap();
 
         let recipient = Pubkey::new_unique();
         let transfer = |hash| {
@@ -1033,8 +1079,21 @@ mod tests {
             .unwrap()
         };
         let first = transfer(initial.last_blockhash());
+        assert!(replica.protect(takeover));
+        assert!(replica.recovery_bank().is_none());
+        assert!(replica.submit_send(anchor, first.clone()).is_err());
+        assert!(replica.submit_recovery_transaction(first.clone()).is_err());
+        assert!(replica.sends.lock().unwrap().is_empty());
+
+        replica.apply_finalized(takeover).unwrap();
+        assert_eq!(
+            replica.recovery_bank().unwrap().last_blockhash(),
+            initial.last_blockhash()
+        );
         replica.submit_send(anchor, first.clone()).unwrap();
-        replica.submit_send(anchor, first.clone()).unwrap();
+        replica
+            .submit_recovery_transaction(first.clone())
+            .unwrap();
         let conflict = solana_system_transaction::transfer(
             &genesis.mint_keypair,
             &recipient,

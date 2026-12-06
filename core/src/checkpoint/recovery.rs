@@ -109,6 +109,10 @@ impl ApplicationBank {
         Self { bank, forks }
     }
 
+    pub(super) fn bank(&self) -> Arc<Bank> {
+        self.bank.clone()
+    }
+
     #[cfg(test)]
     pub(super) fn isolated(bank: Bank) -> Self {
         let forks = BankForks::new_rw_arc(bank);

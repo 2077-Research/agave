@@ -69,6 +69,8 @@ pub enum BlockComponentProcessorError {
     MissingParentMarker,
     #[error("Entry batch detected after block footer")]
     EntryBatchAfterBlockFooter,
+    #[error("native transactions in a WAN checkpoint carrier")]
+    CheckpointCarrierTransactions,
     #[error("Alpentick must be the final block component and appear after block footer")]
     InvalidAlpentickPosition,
     #[error("Multiple block footers detected")]
@@ -112,6 +114,7 @@ impl BlockComponentProcessorError {
         match self {
             BlockComponentProcessorError::MissingParentMarker
             | BlockComponentProcessorError::EntryBatchAfterBlockFooter
+            | BlockComponentProcessorError::CheckpointCarrierTransactions
             | BlockComponentProcessorError::InvalidAlpentickPosition
             | BlockComponentProcessorError::MultipleBlockFooters
             | BlockComponentProcessorError::MultipleBlockHeaders

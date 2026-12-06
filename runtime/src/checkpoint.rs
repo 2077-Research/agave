@@ -1,8 +1,10 @@
 //! Optional WAN proposal and vote policy shared by the forks of one validator.
 
 use {
+    crate::bank::Bank,
     agave_votor_messages::consensus_message::Block,
-    std::{fmt::Debug, time::Duration},
+    solana_signature::Signature,
+    std::{fmt::Debug, io, sync::Arc, time::Duration},
 };
 
 /// Implementations resolve the actual block from local ledger data before allowing a signature.
@@ -12,6 +14,16 @@ pub trait CheckpointPolicy: Debug + Send + Sync {
     fn propose(&self, parent: Block) -> Vec<u8>;
     fn protect(&self, block: Block) -> bool;
     fn finalized(&self, block: Block);
+    /// The application bank at the locally finalized recovery head.
+    fn recovery_bank(&self) -> Option<Arc<Bank>> {
+        None
+    }
+    fn submit_recovery_transaction(&self, _wire: Vec<u8>) -> io::Result<Signature> {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "WAN recovery is inactive",
+        ))
+    }
     /// Time until a locally replayed checkpoint is eligible on this exact
     /// native parent. A delay can also mark when to recheck the cadence.
     fn checkpoint_delay(&self, _parent: Block) -> Option<Duration> {
@@ -24,5 +36,15 @@ pub trait CheckpointPolicy: Debug + Send + Sync {
     /// Coalesced notification when new source data is durable.
     fn admission_updates(&self) -> crossbeam_channel::Receiver<()> {
         crossbeam_channel::never()
+    }
+}
+
+impl Bank {
+    /// Native WAN carrier banks carry application transactions inside recovery records.
+    pub fn is_checkpoint_carrier(&self) -> bool {
+        self.rc
+            .checkpoints
+            .get()
+            .is_some_and(|policy| self.slot() >= policy.activation_slot())
     }
 }
