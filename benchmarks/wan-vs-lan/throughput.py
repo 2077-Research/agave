@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -12,20 +13,38 @@ STOCK_SLOTS = (200, 100)
 SHORT_SLOTS = (50, 20, 10)
 
 
+def validator_digest(directory, binary, slot):
+    path = directory / "profile.json"
+    profile = json.loads(path.read_text())
+    if (
+        not isinstance(profile, dict)
+        or profile.get("binary") != binary
+        or profile.get("slot_ms") != slot
+    ):
+        raise ValueError(f"unexpected validator profile in {path}")
+    digest = profile.get("sha256")
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+        raise ValueError(f"missing or invalid validator SHA-256 in {path}")
+    return digest.lower()
+
+
 def read_measurements(output, slots):
     rates = {}
     for slot in slots:
         binary = "agave-short" if slot in SHORT_SLOTS else "agave-validator"
         rates[str(slot)] = {}
+        digests = {}
         for network in ("lan", "wan"):
             directory = output / f"{network}-{slot}"
-            profile = json.loads((directory / "profile.json").read_text())
-            if profile["binary"] != binary or profile["slot_ms"] != slot:
-                raise ValueError(f"unexpected validator profile for {network} at {slot} ms")
+            digests[network] = validator_digest(directory, binary, slot)
             row = json.loads((directory / "summary.json").read_text())
             if row.get("measurement_status") or row["seconds"] <= 0:
                 raise ValueError(f"incomplete measurement for {network} at {slot} ms")
             rates[str(slot)][network] = row["successful_transfers"] / row["seconds"]
+        if digests["lan"] != digests["wan"]:
+            raise ValueError(
+                f"validator SHA-256 mismatch at {slot} ms (LAN {digests['lan']}, WAN {digests['wan']})"
+            )
     return rates
 
 

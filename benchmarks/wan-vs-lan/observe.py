@@ -128,11 +128,12 @@ def observe(args):
                             if s is None:
                                 continue
                             row = pending[sig]
-                            if s["err"] is not None:
-                                row["err"] = s["err"]
-                                del pending[sig]
-                                continue
                             c = s["confirmationStatus"]
+                            if s["err"] is not None:
+                                if c == "finalized":
+                                    row["err"] = s["err"]
+                                    del pending[sig]
+                                continue
                             if c in ("confirmed","finalized"):
                                 row.setdefault("confirmed_ns",ts)
                             if c == "finalized":

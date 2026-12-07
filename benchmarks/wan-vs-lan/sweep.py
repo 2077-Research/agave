@@ -13,6 +13,7 @@ import tomllib
 import uuid
 
 from observe import finish
+from throughput import validator_digest
 
 SLOTS = (200, 100, 50, 20, 10)
 NOFILE = "--property=LimitNOFILE=1000000"
@@ -30,6 +31,17 @@ def recount(remote, ingress, root, tag, dest, payers_file):
     finish(dest, json.loads(result.stdout), lo, hi, window["client_cleanup_timeout"], count_source="ledger")
 
 
+def reusable_trial(directory, binary, slot, digest):
+    if not (directory / "summary.json").exists():
+        return False
+    saved_digest = validator_digest(directory, binary, slot)
+    if saved_digest != digest:
+        raise ValueError(
+            f"validator SHA-256 mismatch in {directory} (saved {saved_digest}, expected {digest})"
+        )
+    return True
+
+
 def sweep(args):
     run = args.lease
     inventory = tomllib.loads((run/"hosts.toml").read_text())
@@ -44,6 +56,20 @@ def sweep(args):
         raise ValueError("expected seven validator hosts and a dedicated client")
     topologies = {k:topologies[k] for k in args.topologies}
     roles = {p.split(":")[0]:i for peers in topologies.values() for i,p in enumerate(peers)}
+    binary = "agave-validator"
+    if args.short_binary:
+        if not set(args.slots) <= {50,20,10}:
+            raise ValueError("the short-slot profile is only used at 50, 20 and 10 ms")
+        binary = "agave-short"
+        with args.short_binary.open("rb") as f:
+            digest = hashlib.file_digest(f,"sha256").hexdigest()
+    else:
+        manifest = json.loads((args.genesis / "manifest.json").read_text())
+        digest = manifest["stock_binaries"][binary].lower()
+    # Check completed results before staging binaries or starting either topology.
+    for slot in args.slots:
+        for topology in topologies:
+            reusable_trial(args.output / f"{topology}-{slot}", binary, slot, digest)
     ssh = ["ssh","-F",str(run/"ssh-config"),"-o","BatchMode=yes","-o","ConnectTimeout=6",
            "-o","StrictHostKeyChecking=yes","-o","UserKnownHostsFile="+str(run/"known_hosts"),
            "-o","IdentitiesOnly=yes","-i",str(args.identity)]
@@ -92,13 +118,7 @@ def sweep(args):
         parallel(prepare,missing)
         for ip in missing:
             (args.output/f"host-{ip}.ready").touch()
-    binary = "agave-validator"
     if args.short_binary:
-        if not set(args.slots) <= {50,20,10}:
-            raise ValueError("the short-slot profile is only used at 50, 20 and 10 ms")
-        binary = "agave-short"
-        with args.short_binary.open("rb") as f:
-            digest = hashlib.file_digest(f,"sha256").hexdigest()
         def stage(ip):
             root = homes[ip]+"/stock-agave/"
             path = root+binary
@@ -108,7 +128,6 @@ def sweep(args):
                 raise RuntimeError("short-slot executable checksum mismatch")
         parallel(stage,roles)
     else:
-        digest = json.loads((args.genesis / "manifest.json").read_text())["stock_binaries"][binary]
         def check_validator(ip):
             path = homes[ip] + "/stock-agave/" + binary
             if remote(ip, "sha256sum", path, capture_output=True, text=True).stdout.split()[0] != digest:
@@ -117,7 +136,7 @@ def sweep(args):
     for slot in args.slots:
         for topology,peers in topologies.items():
             dest = args.output/f"{topology}-{slot}"
-            if (dest/"summary.json").exists():
+            if reusable_trial(dest, binary, slot, digest):
                 continue
             if deadline is not None and time.time()+args.seconds+95>=deadline:
                 print("Stopping before timed release",flush=True)
