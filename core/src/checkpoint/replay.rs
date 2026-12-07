@@ -24,7 +24,7 @@ use std::{
     path::Path,
     sync::{Arc, Mutex},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 type Key = (Block, Hash);
@@ -525,10 +525,9 @@ impl Worker {
 ///
 /// Replay can make a checkpoint eligible for voting before the originals
 /// directory has synced. Recovery from local disk loss assumes a reachable
-/// honest peer retains each missing original by its exact block ID. If an
-/// original is missing at startup, this restore requests asynchronous repair
-/// and returns the read error.
+/// honest peer retains each missing original by its exact block ID.
 pub(super) fn restore_source(replay: &PrimaryReplay, custody: &Custody, last: Block) -> Result<()> {
+    let repair_deadline = Instant::now() + Duration::from_secs(30);
     let mut cursor = last;
     let mut chain = Vec::new();
     while cursor != replay.anchor() {
@@ -541,11 +540,11 @@ pub(super) fn restore_source(replay: &PrimaryReplay, custody: &Custody, last: Bl
             break;
         }
         chain.push(cursor);
-        cursor = custody.parent(cursor)?;
+        cursor = restore_original(cursor, repair_deadline, |id| custody.parent(id))?;
     }
     replay.restore(cursor)?;
     for id in chain.into_iter().rev() {
-        let original = custody.read(id)?;
+        let original = restore_original(id, repair_deadline, |id| custody.read(id))?;
         ensure!(original.parent == cursor, "wrong saved source parent");
         let block = original
             .data
@@ -562,6 +561,32 @@ pub(super) fn restore_source(replay: &PrimaryReplay, custody: &Custody, last: Bl
     Ok(())
 }
 
+fn restore_original<T>(
+    id: Block,
+    deadline: Instant,
+    mut read: impl FnMut(Block) -> Result<T>,
+) -> Result<T> {
+    loop {
+        let result = read(id);
+        let missing = result.as_ref().is_err_and(|error| {
+            error
+                .downcast_ref::<io::Error>()
+                .is_some_and(|error| error.kind() == io::ErrorKind::NotFound)
+        });
+        if !missing {
+            return result.with_context(|| format!("reading saved source block {id:?}"));
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return result
+                .with_context(|| format!("timed out repairing saved source block {id:?}"));
+        }
+        // The custody read already requested repair. Wait before checking the
+        // file again so startup does not flood the background repair queue.
+        thread::sleep(left.min(Duration::from_secs(1)));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use {
@@ -570,6 +595,34 @@ mod tests {
         solana_entry::block_component::BlockFinalizationCert,
         std::time::Instant,
     };
+
+    #[test]
+    fn restore_waits_for_the_exact_missing_original() -> Result<()> {
+        let block = Block {
+            slot: 7,
+            ..Block::default()
+        };
+        let (request, requests) = std::sync::mpsc::sync_channel(1);
+        let dir = tempfile::tempdir()?;
+        let original = dir.path().join("original");
+        thread::scope(|scope| {
+            let destination = &original;
+            let writer = scope.spawn(move || -> Result<()> {
+                assert_eq!(requests.recv_timeout(Duration::from_secs(2))?, block);
+                std::fs::write(destination, b"original")?;
+                Ok(())
+            });
+            let bytes = restore_original(block, Instant::now() + Duration::from_secs(5), |id| {
+                std::fs::read(&original).map_err(|error| {
+                    let _ = request.try_send(id);
+                    error.into()
+                })
+            })?;
+            writer.join().unwrap()?;
+            assert_eq!(bytes, b"original");
+            Ok(())
+        })
+    }
 
     fn adaptive_replica(dir: &Path, blocks: u32) -> Result<Replica> {
         let genesis = solana_ledger::genesis_utils::create_genesis_config(100_000_000);

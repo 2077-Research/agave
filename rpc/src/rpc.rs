@@ -309,6 +309,17 @@ impl JsonRpcRequestProcessor {
         Self::check_context_slot(bank, config.min_context_slot)
     }
 
+    fn recovery_bank(&self) -> Option<Arc<Bank>> {
+        self.checkpoint_policy()?.recovery_bank()
+    }
+
+    fn account_bank(&self, config: RpcContextConfig) -> Result<Arc<Bank>> {
+        if let Some(bank) = self.recovery_bank() {
+            return Self::check_context_slot(bank, config.min_context_slot);
+        }
+        self.get_bank_with_config(config)
+    }
+
     fn get_bank_with_config(&self, config: RpcContextConfig) -> Result<Arc<Bank>> {
         let RpcContextConfig {
             commitment,
@@ -561,7 +572,7 @@ impl JsonRpcRequestProcessor {
             commitment,
             min_context_slot,
         } = config.unwrap_or_default();
-        let bank = self.get_bank_with_config(RpcContextConfig {
+        let bank = self.account_bank(RpcContextConfig {
             commitment,
             min_context_slot,
         })?;
@@ -589,7 +600,7 @@ impl JsonRpcRequestProcessor {
             commitment,
             min_context_slot,
         } = config.unwrap_or_default();
-        let bank = self.get_bank_with_config(RpcContextConfig {
+        let bank = self.account_bank(RpcContextConfig {
             commitment,
             min_context_slot,
         })?;
@@ -977,7 +988,7 @@ impl JsonRpcRequestProcessor {
         pubkey: &Pubkey,
         config: RpcContextConfig,
     ) -> Result<RpcResponse<u64>> {
-        let bank = self.get_bank_with_config(config)?;
+        let bank = self.account_bank(config)?;
         Ok(new_response(&bank, bank.get_balance(pubkey)))
     }
 
@@ -986,7 +997,10 @@ impl JsonRpcRequestProcessor {
         signature: &Signature,
         commitment: Option<CommitmentConfig>,
     ) -> Result<RpcResponse<bool>> {
-        let bank = self.bank(commitment)?;
+        let bank = self.account_bank(RpcContextConfig {
+            commitment,
+            min_context_slot: None,
+        })?;
         let status = bank.get_signature_status(signature);
         match status {
             Some(status) => Ok(new_response(&bank, status.is_ok())),
@@ -1010,7 +1024,7 @@ impl JsonRpcRequestProcessor {
     }
 
     fn get_block_height(&self, config: RpcContextConfig) -> Result<u64> {
-        let bank = self.get_bank_with_config(config)?;
+        let bank = self.account_bank(config)?;
         Ok(bank.block_height())
     }
 
@@ -1596,18 +1610,21 @@ impl JsonRpcRequestProcessor {
         signature: Signature,
         commitment: Option<CommitmentConfig>,
     ) -> Result<Option<RpcSignatureConfirmation>> {
-        let bank = self.bank(commitment)?;
-        Ok(self
-            .get_transaction_status(signature, &bank)?
-            .map(|transaction_status| {
-                let confirmations = transaction_status
-                    .confirmations
-                    .unwrap_or(MAX_LOCKOUT_HISTORY + 1);
-                RpcSignatureConfirmation {
-                    confirmations,
-                    status: transaction_status.status,
-                }
-            }))
+        let status = if let Some(bank) = self.recovery_bank() {
+            Self::recovery_status(&bank, &signature)
+        } else {
+            let bank = self.bank(commitment)?;
+            self.get_transaction_status(signature, &bank)?
+        };
+        Ok(status.map(|transaction_status| {
+            let confirmations = transaction_status
+                .confirmations
+                .unwrap_or(MAX_LOCKOUT_HISTORY + 1);
+            RpcSignatureConfirmation {
+                confirmations,
+                status: transaction_status.status,
+            }
+        }))
     }
 
     pub fn get_signature_status(
@@ -1615,7 +1632,10 @@ impl JsonRpcRequestProcessor {
         signature: Signature,
         commitment: Option<CommitmentConfig>,
     ) -> Result<Option<transaction::Result<()>>> {
-        let bank = self.bank(commitment)?;
+        let bank = self.account_bank(RpcContextConfig {
+            commitment,
+            min_context_slot: None,
+        })?;
         Ok(bank
             .get_signature_status_slot(&signature)
             .map(|(_, status)| status))
@@ -1627,6 +1647,16 @@ impl JsonRpcRequestProcessor {
         config: Option<RpcSignatureStatusConfig>,
     ) -> Result<RpcResponse<Vec<Option<TransactionStatus>>>> {
         let config = config.unwrap_or_default();
+        if let Some(bank) = self.recovery_bank() {
+            // The carrier's transaction history is for a separate chain. Report
+            // recovery statuses from the finalized application bank's cache.
+            let bank = Self::check_context_slot(bank, config.min_context_slot)?;
+            let statuses = signatures
+                .iter()
+                .map(|signature| Self::recovery_status(&bank, signature))
+                .collect();
+            return Ok(new_response(&bank, statuses));
+        }
         let search_transaction_history = config.search_transaction_history;
         if search_transaction_history {
             self.check_if_transaction_history_enabled()?;
@@ -1703,6 +1733,19 @@ impl JsonRpcRequestProcessor {
         Ok(RpcResponse {
             context: RpcResponseContext::new(context_slot),
             value: statuses,
+        })
+    }
+
+    fn recovery_status(bank: &Bank, signature: &Signature) -> Option<TransactionStatus> {
+        // The policy exposes only the application bank committed by a finalized
+        // WAN carrier. The returned slot belongs to the application chain.
+        let (slot, status) = bank.get_signature_status_slot(signature)?;
+        Some(TransactionStatus {
+            slot,
+            confirmations: None,
+            err: status.clone().err(),
+            status,
+            confirmation_status: Some(TransactionConfirmationStatus::Finalized),
         })
     }
 
@@ -7180,13 +7223,13 @@ pub mod tests {
     }
 
     #[test]
-    fn wan_rpc_rejects_submission_until_recovery() {
+    fn wan_rpc_serves_finalized_recovery_transactions() {
         use agave_votor_messages::consensus_message::Block;
 
         #[derive(Debug)]
         struct Recovery {
             ready: AtomicBool,
-            bank: Arc<Bank>,
+            bank: RwLock<Arc<Bank>>,
             submitted: Sender<Vec<u8>>,
             signature: Signature,
         }
@@ -7206,7 +7249,7 @@ pub mod tests {
             fn recovery_bank(&self) -> Option<Arc<Bank>> {
                 self.ready
                     .load(Ordering::Acquire)
-                    .then(|| self.bank.clone())
+                    .then(|| self.bank.read().unwrap().clone())
             }
 
             fn submit_recovery_transaction(&self, wire: Vec<u8>) -> std::io::Result<Signature> {
@@ -7219,16 +7262,18 @@ pub mod tests {
         let genesis = create_genesis_config(TEST_MINT_LAMPORTS);
         let bank = Arc::new(Bank::new_for_tests(&genesis.genesis_config));
         bank.freeze();
+        let recipient = Pubkey::new_unique();
+        let amount = bank.get_minimum_balance_for_rent_exemption(0);
         let tx = system_transaction::transfer(
             &genesis.mint_keypair,
-            &Pubkey::new_unique(),
-            42,
+            &recipient,
+            amount,
             bank.last_blockhash(),
         );
         let (submitted, submissions) = unbounded();
         let policy = Arc::new(Recovery {
             ready: AtomicBool::new(false),
-            bank,
+            bank: RwLock::new(bank.clone()),
             submitted,
             signature: tx.signatures[0],
         });
@@ -7261,7 +7306,52 @@ pub mod tests {
                 .unwrap()
                 .value
                 .blockhash,
-            policy.bank.last_blockhash().to_string()
+            bank.last_blockhash().to_string()
+        );
+
+        let status_request = create_test_request(
+            "getSignatureStatuses",
+            Some(json!([
+                [policy.signature.to_string()],
+                {"commitment": "finalized"}
+            ])),
+        );
+        let response =
+            serde_json::to_value(rpc.handle_request_sync(status_request.clone())).unwrap();
+        assert_eq!(response["result"]["value"], json!([null]));
+
+        let leader = *bank.leader();
+        let recovery = Arc::new(Bank::new_from_parent(bank, leader, 1));
+        recovery.process_transaction(&tx).unwrap();
+        recovery.freeze();
+        *policy.bank.write().unwrap() = recovery.clone();
+
+        let response = serde_json::to_value(rpc.handle_request_sync(status_request)).unwrap();
+        let status = &response["result"]["value"][0];
+        assert_eq!(status["slot"], json!(recovery.slot()));
+        assert_eq!(status["confirmationStatus"], json!("finalized"));
+        assert_eq!(status["err"], json!(null));
+
+        for method in ["getBalance", "getAccountInfo"] {
+            let request = create_test_request(method, Some(json!([recipient.to_string()])));
+            let response = serde_json::to_value(rpc.handle_request_sync(request)).unwrap();
+            assert_eq!(
+                response["result"]["context"]["slot"],
+                json!(recovery.slot())
+            );
+            let value = &response["result"]["value"];
+            let balance = if method == "getBalance" {
+                value
+            } else {
+                &value["lamports"]
+            };
+            assert_eq!(balance, &json!(amount));
+        }
+        assert_eq!(
+            rpc.meta
+                .get_block_height(RpcContextConfig::default())
+                .unwrap(),
+            recovery.block_height()
         );
     }
 

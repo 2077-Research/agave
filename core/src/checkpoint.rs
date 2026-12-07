@@ -14,12 +14,15 @@ pub use proof::{Batch, PrimaryBlock, PrimaryReplay, VerifiedBatch};
 use {
     agave_votor_messages::consensus_message::Block,
     anyhow::{Context, Result, ensure},
+    indexmap::IndexMap,
     solana_entry::block_component::{BlockComponent, BlockMarkerV1, VersionedBlockMarker},
+    solana_hash::Hash,
     solana_ledger::{
         blockstore::Blockstore,
         shred::{Shred, Shredder},
     },
     solana_runtime::checkpoint::CheckpointPolicy,
+    solana_signature::Signature,
     self::replay::Preparation,
     std::{
         collections::{BTreeMap, BTreeSet},
@@ -159,6 +162,35 @@ enum Checkpoint {
     Ready(Arc<Vec<u8>>),
 }
 
+// Local queue retention is bounded even when recovery never advances its blockhash.
+const RECOVERY_QUEUE_AGE: Duration = Duration::from_secs(120);
+
+struct QueuedSend {
+    wire: Arc<Vec<u8>>,
+    received: Instant,
+    rejected_at: Option<Hash>,
+}
+
+impl QueuedSend {
+    fn expired(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.received) >= RECOVERY_QUEUE_AGE
+    }
+}
+
+fn make_send_room(pool: &mut IndexMap<Signature, QueuedSend>, head: Hash, capacity: usize) -> bool {
+    let now = Instant::now();
+    pool.retain(|_, send| !send.expired(now));
+    if pool.len() >= capacity {
+        let rejected = pool
+            .iter()
+            .find_map(|(sig, send)| (send.rejected_at == Some(head)).then_some(*sig));
+        if let Some(sig) = rejected {
+            pool.shift_remove(&sig);
+        }
+    }
+    pool.len() < capacity
+}
+
 pub struct Replica {
     start: u64,
     wan: Arc<Blockstore>,
@@ -170,7 +202,7 @@ pub struct Replica {
     history: Mutex<History>,
     banks: Mutex<BTreeMap<Block, recovery::ApplicationBank>>,
     pending: Mutex<BTreeMap<Block, (Block, Vec<u8>)>>,
-    sends: Mutex<indexmap::IndexMap<solana_signature::Signature, Arc<Vec<u8>>>>,
+    sends: Mutex<IndexMap<Signature, QueuedSend>>,
     offers: Mutex<BTreeMap<Block, Vec<Offer>>>,
     cadence: Option<Cadence>,
     proposal_update: crossbeam_channel::Sender<()>,
@@ -234,20 +266,29 @@ impl Replica {
         &self,
         parent: Option<Block>,
         wire: Vec<u8>,
-    ) -> Result<solana_signature::Signature> {
+    ) -> Result<Signature> {
         let bank = self.recovery_bank_at(parent)?;
         let sig =
             recovery::check_input(&bank, &wire, TransactionVerificationMode::FullVerification)?;
         let mut pool = self.sends.lock().unwrap();
         if !pool.contains_key(&sig) {
-            if pool.len() >= crate::banking_stage::TOTAL_BUFFERED_PACKETS {
+            let capacity = crate::banking_stage::TOTAL_BUFFERED_PACKETS;
+            if pool.len() >= capacity && !make_send_room(&mut pool, bank.last_blockhash(), capacity)
+            {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::WouldBlock,
                     "recovery transaction buffer is full",
                 )
                 .into());
             }
-            pool.insert(sig, Arc::new(wire));
+            pool.insert(
+                sig,
+                QueuedSend {
+                    wire: Arc::new(wire),
+                    received: Instant::now(),
+                    rejected_at: None,
+                },
+            );
         }
         Ok(sig)
     }
@@ -572,7 +613,14 @@ impl Replica {
         record: &[u8],
     ) -> Result<Vec<u8>> {
         if !history.proposals.contains_key(&state.head) {
-            let inputs: Vec<_> = self.sends.lock().unwrap().values().cloned().collect();
+            let inputs: Vec<_> = {
+                let mut pool = self.sends.lock().unwrap();
+                let now = Instant::now();
+                pool.retain(|_, send| !send.expired(now));
+                pool.iter()
+                    .map(|(sig, send)| (*sig, send.wire.clone()))
+                    .collect()
+            };
             if inputs.is_empty() {
                 return Ok(record.to_vec());
             }
@@ -582,10 +630,32 @@ impl Replica {
                 state.source,
                 state.head,
             )?;
-            let Some(proposal) = recovery::build(parent, &inputs)? else {
-                return Ok(record.to_vec());
-            };
-            history.proposals.insert(state.head, proposal);
+            let blockhash = parent.last_blockhash();
+            match recovery::build(parent, inputs.iter().map(|(_, wire)| wire.as_slice()))? {
+                recovery::Build::Ready(proposal) => {
+                    history.proposals.insert(state.head, proposal);
+                }
+                recovery::Build::Empty(rejected) => {
+                    // These attempts ran without a preceding transaction changing the
+                    // recovery bank. Reclaim their space under pressure at this hard
+                    // head and allow retries if the application state advances.
+                    if history
+                        .root
+                        .is_some_and(|root| history.blocks[&root].head == state.head)
+                    {
+                        let mut pool = self.sends.lock().unwrap();
+                        for index in rejected {
+                            let (sig, wire) = &inputs[index];
+                            if let Some(send) = pool.get_mut(sig)
+                                && Arc::ptr_eq(&send.wire, wire)
+                            {
+                                send.rejected_at = Some(blockhash);
+                            }
+                        }
+                    }
+                    return Ok(record.to_vec());
+                }
+            }
         }
         Ok(control::wrap(
             record,
@@ -720,8 +790,15 @@ impl Replica {
                     .cloned()
                     .context("missing admitted bank")?;
                 bank.root();
-                self.sends.lock().unwrap().retain(|_, tx| {
-                    recovery::check_input(&bank, tx, TransactionVerificationMode::HashOnly).is_ok()
+                let now = Instant::now();
+                self.sends.lock().unwrap().retain(|_, send| {
+                    !send.expired(now)
+                        && recovery::check_input(
+                            &bank,
+                            &send.wire,
+                            TransactionVerificationMode::HashOnly,
+                        )
+                        .is_ok()
                 });
                 progress::Progress::retain_send(&self.dir, state.head, *parent, wire)?;
             }
@@ -1090,6 +1167,35 @@ mod tests {
             replica.recovery_bank().unwrap().last_blockhash(),
             initial.last_blockhash()
         );
+        // An admitted transaction rejected before commit cannot produce a successor.
+        // Check that pressure can still reclaim its queue slot at this hard head.
+        let unfunded = solana_system_transaction::transfer(
+            &solana_keypair::Keypair::new(),
+            &recipient,
+            1_000_000,
+            initial.last_blockhash(),
+        );
+        let rejected = replica
+            .submit_recovery_transaction(wincode::serialize(&unfunded).unwrap())
+            .unwrap();
+        {
+            let mut history = replica.history.lock().unwrap();
+            let state = history.blocks[&takeover];
+            assert_eq!(
+                replica
+                    .propose_recovery(&mut history, state, b"outer")
+                    .unwrap(),
+                b"outer"
+            );
+            assert_eq!(history.root, Some(takeover));
+        }
+        {
+            let mut pool = replica.sends.lock().unwrap();
+            assert!(pool.contains_key(&rejected));
+            assert!(!make_send_room(&mut pool, Hash::new_unique(), 1));
+            assert!(make_send_room(&mut pool, initial.last_blockhash(), 1));
+            assert!(pool.is_empty());
+        }
         replica.submit_send(anchor, first.clone()).unwrap();
         replica
             .submit_recovery_transaction(first.clone())

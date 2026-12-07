@@ -121,7 +121,8 @@ fn watch_order(
     use solana_runtime::validated_block_finalization::ValidatedBlockFinalizationCert;
     let replay = PrimaryReplay::from_genesis(genesis, state)?;
     let mut head = replay.anchor();
-    let mut carrier = 0;
+    let mut carrier = head.slot;
+    let mut retry_from = None;
     println!("HEAD receipt {}", head.slot);
     loop {
         let (next, cert) = match network::next_certificate(peer, carrier, head.slot) {
@@ -134,7 +135,8 @@ fn watch_order(
             Err(e) => return Err(e),
         };
         let Some(cert) = cert else {
-            carrier = next;
+            // Revisit gaps on the next poll, even if this scan reached a later slot.
+            carrier = retry_from.take().unwrap_or(next);
             thread::sleep(Duration::from_millis(20));
             continue;
         };
@@ -148,6 +150,7 @@ fn watch_order(
             Ok(valid) => valid,
             Err(error) => {
                 log::debug!("invalid certificate in carrier {next}: {error:?}");
+                retry_from.get_or_insert(carrier);
                 carrier = next;
                 continue;
             }
@@ -196,8 +199,11 @@ fn watch_order(
         for (slot, sig) in members {
             println!("RECEIPT receipt {slot} {sig}");
         }
-        carrier = next;
         head = tip;
+        // The certificate proves its source prefix. An earlier carrier can
+        // still arrive with a certificate for a greater source slot.
+        carrier = head.slot;
+        retry_from = None;
     }
 }
 fn main() -> Result<()> {

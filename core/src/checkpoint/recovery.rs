@@ -169,24 +169,38 @@ pub(super) struct Proposal {
     pub bank: ApplicationBank,
 }
 
-pub(super) fn build(parent: ApplicationBank, inputs: &[Arc<Vec<u8>>]) -> Result<Option<Proposal>> {
+pub(super) enum Build {
+    Ready(Proposal),
+    Empty(Vec<usize>),
+}
+
+pub(super) fn build<'a>(
+    parent: ApplicationBank,
+    inputs: impl IntoIterator<Item = &'a [u8]>,
+) -> Result<Build> {
     let slot = parent
         .slot()
         .checked_add(1)
         .context("application height overflow")?;
     let bank = parent.child(slot)?;
     let mut included = Vec::new();
+    let mut rejected = Vec::new();
     let mut size = 1;
-    for bytes in inputs {
+    for (index, bytes) in inputs.into_iter().enumerate() {
         let next = size + 4 + bytes.len();
-        if next as u64 <= bank.max_entry_bytes_per_slot() && apply(&bank, bytes).is_ok() {
+        if next as u64 > bank.max_entry_bytes_per_slot() {
+            continue;
+        }
+        if apply(&bank, bytes).is_ok() {
             size = next;
             included.push(bytes);
+        } else if included.is_empty() {
+            rejected.push(index);
         }
     }
     let wire = match included.as_slice() {
-        [] => return Ok(None),
-        [single] => single.as_slice().to_vec(),
+        [] => return Ok(Build::Empty(rejected)),
+        [single] => single.to_vec(),
         _ => {
             let mut wire = Vec::with_capacity(size);
             wire.push(0);
@@ -198,7 +212,7 @@ pub(super) fn build(parent: ApplicationBank, inputs: &[Arc<Vec<u8>>]) -> Result<
         }
     };
     finish(&bank, &wire);
-    Ok(Some(Proposal { wire, bank }))
+    Ok(Build::Ready(Proposal { wire, bank }))
 }
 
 pub fn execute(parent: ApplicationBank, slot: u64, bytes: &[u8]) -> Result<ApplicationBank> {

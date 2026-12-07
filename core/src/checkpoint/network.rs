@@ -283,12 +283,30 @@ fn scan_certificates(
     after: u64,
     head: u64,
 ) -> Result<(u64, Option<BlockFinalizationCert>)> {
+    let after = after.max(head);
+    let mut resume = after;
     let mut scanned = after;
+    let mut unresolved = false;
+    let root = store.max_root();
     for (slot, meta) in store.slot_meta_iterator(after.saturating_add(1))? {
-        if !meta.is_full() || store.is_dead(slot) {
-            continue;
+        // A slot with no metadata yet can also arrive out of order. Slots
+        // without metadata below the rooted frontier are already settled.
+        if !unresolved && slot - 1 > scanned.max(root) {
+            resume = scanned.max(root);
+            unresolved = true;
         }
         scanned = slot;
+        let dead = store.is_dead(slot);
+        if !dead && !meta.is_full() {
+            unresolved = true;
+            continue;
+        }
+        if !unresolved {
+            resume = slot;
+        }
+        if dead {
+            continue;
+        }
         // Agave sends the footer before the terminal tick. Start on a complete
         // component boundary even when the preceding entries span many FEC sets.
         let start = meta
@@ -316,37 +334,49 @@ fn scan_certificates(
                 && let Some(cert) = &footer.block_final_cert
                 && cert.slot > head
             {
-                return Ok((scanned, Some(cert.clone())));
+                return Ok((slot, Some(cert.clone())));
             }
         }
     }
-    Ok((scanned, None))
+    Ok((resume, None))
+}
+
+#[cfg(test)]
+fn certificate_carrier_shreds(
+    signer: &solana_keypair::Keypair,
+    slot: u64,
+    bytes: &[u8],
+) -> Vec<solana_ledger::shred::Shred> {
+    use solana_ledger::shred::{Shred, Shredder};
+    Shredder::new(slot, 0, 0, 0)
+        .unwrap()
+        .make_shreds_from_data_slice(
+            signer,
+            bytes,
+            true,
+            Default::default(),
+            0,
+            0,
+            &mut Default::default(),
+        )
+        .unwrap()
+        .into_iter()
+        .filter(Shred::is_data)
+        .collect()
 }
 
 #[cfg(test)]
 #[test]
 fn certificate_scan_crosses_aborted_carrier() {
     use solana_entry::block_component::BlockFooterV1;
-    use solana_ledger::shred::{Shred, Shredder};
 
     let dir = tempfile::tempdir().unwrap();
     let store = Blockstore::open(dir.path()).unwrap();
     let signer = solana_keypair::Keypair::new();
     let insert = |slot, bytes: &[u8]| {
-        let shreds = Shredder::new(slot, 0, 0, 0)
-            .unwrap()
-            .make_shreds_from_data_slice(
-                &signer,
-                bytes,
-                true,
-                Default::default(),
-                0,
-                0,
-                &mut Default::default(),
-            )
+        store
+            .insert_shreds(certificate_carrier_shreds(&signer, slot, bytes), true)
             .unwrap();
-        let data: Vec<_> = shreds.into_iter().filter(Shred::is_data).collect();
-        store.insert_shreds(data, true).unwrap();
     };
     insert(2, &0u64.to_le_bytes());
     assert!(matches!(
@@ -371,6 +401,43 @@ fn certificate_scan_crosses_aborted_carrier() {
         &wincode::serialize(&BlockComponent::BlockMarker(footer)).unwrap(),
     );
     assert_eq!(scan_certificates(&store, 1, 0).unwrap(), (3, Some(cert)));
+}
+
+#[cfg(test)]
+#[test]
+fn certificate_scan_revisits_late_carrier() -> Result<()> {
+    use solana_entry::block_component::BlockFooterV1;
+
+    let dir = tempfile::tempdir()?;
+    let store = Blockstore::open(dir.path())?;
+    let signer = solana_keypair::Keypair::new();
+    let block = |cert| {
+        wincode::serialize(&BlockComponent::BlockMarker(
+            VersionedBlockMarker::from_block_footer(BlockFooterV1 {
+                bank_hash: Default::default(),
+                block_producer_time_nanos: 0,
+                block_user_agent: vec![],
+                block_final_cert: cert,
+                skip_reward_cert: None,
+                notar_reward_cert: None,
+            }),
+        ))
+    };
+    let cert = BlockFinalizationCert {
+        slot: 1,
+        ..BlockFinalizationCert::new_for_tests()
+    };
+    let mut early = certificate_carrier_shreds(&signer, 2, &block(Some(cert.clone()))?);
+    let last = early.pop().unwrap();
+    store.insert_shreds(early, true)?;
+    assert!(!store.meta(2)?.unwrap().is_full());
+    store.insert_shreds(certificate_carrier_shreds(&signer, 3, &block(None)?), true)?;
+
+    let (resume, certificate) = scan_certificates(&store, 1, 0)?;
+    assert_eq!((resume, certificate), (1, None));
+    store.insert_shreds(vec![last], true)?;
+    assert_eq!(scan_certificates(&store, resume, 0)?, (2, Some(cert)));
+    Ok(())
 }
 
 pub fn next_certificate(
