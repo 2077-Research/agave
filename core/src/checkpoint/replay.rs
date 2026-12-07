@@ -699,6 +699,45 @@ mod tests {
     }
 
     #[test]
+    fn neutral_child_waits_for_its_parent_checkpoint() -> Result<()> {
+        use super::super::{Record, read_record, tests::wan_record};
+        use solana_runtime::checkpoint::CheckpointPolicy;
+
+        let dir = tempfile::tempdir()?;
+        let replica = adaptive_replica(dir.path(), 4)?;
+        let source_parent = replica.replay.lock().unwrap().anchor();
+        let source_tip = Block::new_unique(source_parent.slot + 1);
+        let native_parent = Block {
+            slot: replica.start - 1,
+            ..Block::default()
+        };
+        let batch = vec![1, 2, 3];
+        let parent = wan_record(
+            &replica.wan,
+            native_parent,
+            wincode::serialize(&Record {
+                parent: native_parent,
+                batch: Some(batch.clone()),
+            })?,
+        );
+        let child = wan_record(&replica.wan, parent, replica.propose(parent));
+        let record = read_record(&replica.wan, child)?;
+        assert!(record.record.batch.is_none());
+        assert!(record.effect.is_none());
+        assert!(!replica.protect(child));
+
+        replica.source.as_ref().unwrap().states.lock().unwrap().insert(
+            (source_parent, solana_sha256_hasher::hash(&batch)),
+            State::Ready(source_tip, None),
+        );
+        assert!(replica.protect(child));
+        let history = replica.history.lock().unwrap();
+        assert_eq!(history.blocks[&child].head, source_tip);
+        assert!(!history.blocks[&child].recovering);
+        Ok(())
+    }
+
+    #[test]
     fn expired_batch_waits_for_its_exact_range_to_finish_replay() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let replica = adaptive_replica(dir.path(), 8)?;

@@ -3,9 +3,12 @@
 use {
     crate::bank::Bank,
     agave_votor_messages::consensus_message::Block,
+    solana_clock::Slot,
     solana_signature::Signature,
     std::{fmt::Debug, io, sync::Arc, time::Duration},
 };
+
+pub const RECOVERY_TRANSACTION_TTL: Duration = Duration::from_secs(120);
 
 /// Implementations resolve the actual block from local ledger data before allowing a signature.
 pub trait CheckpointPolicy: Debug + Send + Sync {
@@ -14,8 +17,8 @@ pub trait CheckpointPolicy: Debug + Send + Sync {
     fn propose(&self, parent: Block) -> Vec<u8>;
     fn protect(&self, block: Block) -> bool;
     fn finalized(&self, block: Block);
-    /// The application bank at the locally finalized recovery head.
-    fn recovery_bank(&self) -> Option<Arc<Bank>> {
+    /// The finalized WAN slot and the application bank it commits.
+    fn recovery_bank(&self) -> Option<(Slot, Arc<Bank>)> {
         None
     }
     fn submit_recovery_transaction(&self, _wire: Vec<u8>) -> io::Result<Signature> {

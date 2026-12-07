@@ -21,7 +21,7 @@ use {
         blockstore::Blockstore,
         shred::{Shred, Shredder},
     },
-    solana_runtime::checkpoint::CheckpointPolicy,
+    solana_runtime::checkpoint::{CheckpointPolicy, RECOVERY_TRANSACTION_TTL},
     solana_signature::Signature,
     self::replay::Preparation,
     std::{
@@ -162,9 +162,6 @@ enum Checkpoint {
     Ready(Arc<Vec<u8>>),
 }
 
-// Local queue retention is bounded even when recovery never advances its blockhash.
-const RECOVERY_QUEUE_AGE: Duration = Duration::from_secs(120);
-
 struct QueuedSend {
     wire: Arc<Vec<u8>>,
     received: Instant,
@@ -173,7 +170,7 @@ struct QueuedSend {
 
 impl QueuedSend {
     fn expired(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.received) >= RECOVERY_QUEUE_AGE
+        now.saturating_duration_since(self.received) >= RECOVERY_TRANSACTION_TTL
     }
 }
 
@@ -247,19 +244,20 @@ impl Replica {
         Ok(())
     }
 
-    fn recovery_bank_at(&self, parent: Option<Block>) -> Result<recovery::ApplicationBank> {
+    fn recovery_bank_at(&self, parent: Option<Block>) -> Result<(u64, recovery::ApplicationBank)> {
         let history = self.history.lock().unwrap();
-        let root = history
+        let native = history
             .root
-            .map(|root| history.blocks[&root])
-            .filter(|state| state.recovering)
+            .filter(|root| history.blocks[root].recovering)
             .context("WAN recovery is inactive")?;
-        self.banks
+        let bank = self
+            .banks
             .lock()
             .unwrap()
-            .get(&parent.unwrap_or(root.head))
+            .get(&parent.unwrap_or(history.blocks[&native].head))
             .cloned()
-            .context("unknown application parent")
+            .context("unknown application parent")?;
+        Ok((native.slot, bank))
     }
 
     fn queue_recovery_transaction(
@@ -267,7 +265,7 @@ impl Replica {
         parent: Option<Block>,
         wire: Vec<u8>,
     ) -> Result<Signature> {
-        let bank = self.recovery_bank_at(parent)?;
+        let (_, bank) = self.recovery_bank_at(parent)?;
         let sig =
             recovery::check_input(&bank, &wire, TransactionVerificationMode::FullVerification)?;
         let mut pool = self.sends.lock().unwrap();
@@ -292,19 +290,28 @@ impl Replica {
         }
         Ok(sig)
     }
-    fn offer(&self, parent: Block, last: Block, bytes: Arc<Vec<u8>>) -> OfferDecision {
-        let history = self.history.lock().unwrap();
-        let mut hard = self.replay.lock().unwrap().anchor();
-        if let Some(root) = history.root {
+    fn offer_head(&self, history: &History, parent: Block) -> Result<Block, OfferDecision> {
+        let hard = if let Some(root) = history.root {
             let state = history.blocks[&root];
             if state.recovering {
-                return OfferDecision::Closed;
+                return Err(OfferDecision::Closed);
             }
-            hard = state.head;
-        }
+            state.head
+        } else {
+            self.replay.lock().unwrap().anchor()
+        };
         if parent.slot < hard.slot || (parent.slot == hard.slot && parent != hard) {
-            return OfferDecision::Superseded(hard);
+            return Err(OfferDecision::Superseded(hard));
         }
+        Ok(hard)
+    }
+
+    fn offer(&self, parent: Block, last: Block, bytes: Arc<Vec<u8>>) -> OfferDecision {
+        let history = self.history.lock().unwrap();
+        let hard = match self.offer_head(&history, parent) {
+            Ok(hard) => hard,
+            Err(decision) => return decision,
+        };
         let mut offers = self.offers.lock().unwrap();
         // Future offers cannot use the space reserved for the current hard head.
         let capacity = MAX_OFFER_PARENTS - usize::from(parent != hard);
@@ -855,8 +862,10 @@ impl Replica {
     }
 }
 impl CheckpointPolicy for Replica {
-    fn recovery_bank(&self) -> Option<Arc<solana_runtime::bank::Bank>> {
-        self.recovery_bank_at(None).ok().map(|bank| bank.bank())
+    fn recovery_bank(&self) -> Option<(u64, Arc<solana_runtime::bank::Bank>)> {
+        self.recovery_bank_at(None)
+            .ok()
+            .map(|(slot, bank)| (slot, bank.bank()))
     }
 
     fn submit_recovery_transaction(
@@ -896,10 +905,19 @@ impl CheckpointPolicy for Replica {
         self.start
     }
     fn propose(&self, parent: Block) -> Vec<u8> {
+        let neutral = || {
+            wincode::serialize(&Record {
+                parent,
+                batch: None,
+            })
+            .expect("serializable empty checkpoint")
+        };
         let mut history = self.history.lock().unwrap();
         let (head, recovering) = if parent.slot >= self.start {
-            if self.admit_locked(parent, &mut history).is_err() {
-                return Vec::new();
+            if let Err(error) = self.admit_locked(parent, &mut history) {
+                debug!("cannot extend checkpoint state at {parent:?}: {error:#}");
+                // Voters still admit the parent before inheriting its state.
+                return neutral();
             }
             let state = history.blocks[&parent];
             (state.head, state.recovering)
@@ -907,11 +925,7 @@ impl CheckpointPolicy for Replica {
             (self.replay.lock().unwrap().anchor, false)
         };
         if let Some(v) = &self.control {
-            let normal = wincode::serialize(&Record {
-                parent,
-                batch: None,
-            })
-            .unwrap();
+            let normal = neutral();
             if recovering {
                 let state = history.blocks[&parent];
                 return self
@@ -987,14 +1001,18 @@ mod tests {
         application: Block,
         data: &[u8],
     ) -> Block {
-        use {solana_entry::block_component::LengthPrefixed, solana_hash::Hash};
-        let slot = parent.slot + 1;
         let record = wincode::serialize(&Record {
             parent,
             batch: None,
         })
         .unwrap();
         let raw = control::wrap(&record, kind, &key(application), data);
+        wan_record(store, parent, raw)
+    }
+
+    pub(super) fn wan_record(store: &Blockstore, parent: Block, raw: Vec<u8>) -> Block {
+        use {solana_entry::block_component::LengthPrefixed, solana_hash::Hash};
+        let slot = parent.slot + 1;
         let parts = [
             BlockComponent::new_block_header(parent.slot, parent.block_id),
             BlockComponent::BlockMarker(VersionedBlockMarker::new(BlockMarkerV1::CheckpointChunk(
@@ -1164,7 +1182,7 @@ mod tests {
 
         replica.apply_finalized(takeover).unwrap();
         assert_eq!(
-            replica.recovery_bank().unwrap().last_blockhash(),
+            replica.recovery_bank().unwrap().1.last_blockhash(),
             initial.last_blockhash()
         );
         // An admitted transaction rejected before commit cannot produce a successor.

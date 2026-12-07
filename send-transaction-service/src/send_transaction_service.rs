@@ -14,6 +14,7 @@ use {
     solana_runtime::{
         bank::Bank,
         bank_forks::{BankForks, BankPair},
+        checkpoint::RECOVERY_TRANSACTION_TTL,
     },
     solana_signature::Signature,
     std::{
@@ -72,6 +73,7 @@ pub struct TransactionInfo {
     pub durable_nonce_info: Option<(Pubkey, Hash)>,
     pub max_retries: Option<usize>,
     retries: usize,
+    recovery_deadline: Option<Instant>,
     /// Last time the transaction was sent
     last_sent_time: Option<Instant>,
 }
@@ -96,8 +98,14 @@ impl TransactionInfo {
             durable_nonce_info,
             max_retries,
             retries: 0,
+            recovery_deadline: None,
             last_sent_time,
         }
+    }
+
+    pub fn with_recovery_deadline(mut self) -> Self {
+        self.recovery_deadline = Some(Instant::now() + RECOVERY_TRANSACTION_TTL);
+        self
     }
 
     fn get_max_retries(
@@ -386,8 +394,28 @@ impl SendTransactionService {
         let mut batched_transactions = Vec::new();
         let mut exceeded_retries_transactions = Vec::new();
         let retry_rate = Duration::from_millis(retry_rate_ms);
+        let recovery_bank = root_bank
+            .rc
+            .checkpoints
+            .get()
+            .and_then(|policy| policy.recovery_bank());
 
         transactions.retain(|signature, transaction_info| {
+            let (working_bank, root_bank) =
+                if let Some(deadline) = transaction_info.recovery_deadline {
+                    if Instant::now() >= deadline {
+                        result.expired += 1;
+                        stats.expired_transactions.fetch_add(1, Ordering::Relaxed);
+                        return false;
+                    }
+                    let Some((_, bank)) = &recovery_bank else {
+                        return true;
+                    };
+                    // Recovery exposes only the application state committed by a WAN root.
+                    (bank.as_ref(), bank.as_ref())
+                } else {
+                    (working_bank, root_bank)
+                };
             if transaction_info.durable_nonce_info.is_some() {
                 stats.nonced_transactions.fetch_add(1, Ordering::Relaxed);
             }
@@ -587,6 +615,7 @@ mod test {
             durable_nonce_info: None,
             max_retries: None,
             retries: 0,
+            recovery_deadline: None,
             last_sent_time: None,
         };
 

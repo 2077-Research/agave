@@ -100,6 +100,10 @@ fn receive_offer(
 ) -> Result<(Block, OfferDecision)> {
     ensure!(raw.len() <= MAX_SEAL, "oversized compact checkpoint");
     let seal = stream::Seal::decode(&raw)?.context("expected compact source seal")?;
+    ensure!(seal.parent == parent, "wrong compact checkpoint parent");
+    if let Err(decision) = replica.offer_head(&replica.history.lock().unwrap(), parent) {
+        return Ok((seal.last, decision));
+    }
     ensure!(
         replica.cadence.is_none() || seal.count == 1,
         "adaptive cadence requires one-block offers"
@@ -836,6 +840,10 @@ pub fn configured_replica() -> Option<std::sync::Arc<crate::validator::Checkpoin
                 receive_offer(&inbox, parent, raw, "offered")?
             } else {
                 let raw = read_frame(s)?;
+                let head = inbox.offer_head(&inbox.history.lock().unwrap(), parent);
+                if let Err(decision) = head {
+                    return reply_to_offer(s, Block::default(), decision);
+                }
                 let checked = inbox
                     .replay
                     .lock()
@@ -927,20 +935,24 @@ mod offer_tests {
         Ok(())
     }
 
-    #[test]
-    fn full_offer_cache_keeps_the_sender_on_the_same_checkpoint() -> Result<()> {
-        let dir = tempfile::tempdir()?;
+    fn offer_replica(dir: &Path) -> Result<Replica> {
         let genesis = solana_ledger::genesis_utils::create_genesis_config(100_000_000);
-        let genesis_path = dir.path().join("genesis");
+        let genesis_path = dir.join("genesis");
         solana_ledger::blockstore::create_new_ledger(
             &genesis_path,
             &genesis.genesis_config,
             solana_genesis_utils::MAX_GENESIS_ARCHIVE_UNPACKED_SIZE,
             Default::default(),
         )?;
-        let replay = PrimaryReplay::from_genesis(&genesis_path, &dir.path().join("replay"))?;
-        let wan = Arc::new(Blockstore::open(&dir.path().join("wan"))?);
-        let replica = Replica::new(1, wan, dir.path().join("custody"), replay)?;
+        let replay = PrimaryReplay::from_genesis(&genesis_path, &dir.join("replay"))?;
+        let wan = Arc::new(Blockstore::open(&dir.join("wan"))?);
+        Replica::new(1, wan, dir.join("custody"), replay)
+    }
+
+    #[test]
+    fn full_offer_cache_keeps_the_sender_on_the_same_checkpoint() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let replica = offer_replica(dir.path())?;
         let parent = replica.replay.lock().unwrap().anchor();
         let tip = Block::new_unique(parent.slot + 1);
         for index in 0..MAX_OFFERS_PER_PARENT {
@@ -1000,6 +1012,45 @@ mod offer_tests {
             offer_progress(reply.as_slice(), dir.path(), parent, tip.slot, Some(tip))?,
             OfferProgress::Advance(current)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn superseded_seal_gets_resume_reply_before_certificate_verification() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let replica = offer_replica(dir.path())?;
+        let old = replica.replay.lock().unwrap().anchor();
+        let hard = Block::new_unique(old.slot + 2);
+        let native = Block::new_unique(1);
+        {
+            let mut history = replica.history.lock().unwrap();
+            history.root = Some(native);
+            history.blocks.insert(
+                native,
+                super::super::Admitted {
+                    parent: Block::default(),
+                    source: hard,
+                    head: hard,
+                    recovering: false,
+                },
+            );
+        }
+        let seal = |parent: Block| stream::Seal {
+            parent,
+            last: Block::new_unique(parent.slot + 1),
+            count: 1,
+            certificate: BlockFinalizationCert {
+                slot: parent.slot + 1,
+                ..BlockFinalizationCert::new_for_tests()
+            },
+        };
+        let stale = seal(old);
+        assert_eq!(
+            receive_offer(&replica, old, stale.encode()?, "offered")?,
+            (stale.last, OfferDecision::Superseded(hard))
+        );
+        assert!(receive_offer(&replica, hard, seal(hard).encode()?, "offered").is_err());
+        assert!(replica.offers.lock().unwrap().is_empty());
         Ok(())
     }
 }

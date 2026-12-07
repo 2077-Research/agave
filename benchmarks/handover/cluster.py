@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import shutil
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
@@ -571,21 +570,40 @@ async def client(path,recover,restart=False,wait_after_takeover=False,show_block
             recipient=bytes(SigningKey.generate().verify_key)
             signatures=set()
             successors = []
+            # Submit through one standard RPC endpoint, including in the offline-voter check.
+            recovery_peer = roster["wan"][min(2, len(roster["wan"]) - 1)]
+            recovery_url = "http://" + address(recovery_peer, 4)
+
+            def submit_recovery(sig, raw, expected_hash):
+                commitment = {"commitment": "finalized"}
+                slot = standalone.rpc(recovery_url, "getSlot", [commitment])
+                context = {**commitment, "minContextSlot": slot}
+                try:
+                    latest = standalone.rpc(recovery_url, "getLatestBlockhash", [context])
+                except ValueError as error:
+                    details = error.args[0]
+                    if isinstance(details, dict) and details.get("message") == "WAN recovery is inactive":
+                        return None
+                    raise
+                if latest["value"]["blockhash"] != expected_hash:
+                    return None
+                submitted = standalone.rpc(recovery_url, "sendTransaction", [
+                    base64.b64encode(raw).decode(),
+                    {"encoding": "base64", "skipPreflight": True, "minContextSlot": slot},
+                ])
+                if submitted != sig:
+                    raise RuntimeError("WAN RPC returned a different transfer signature")
+                return slot
+
             for _ in range(2 if restart else 1):
                 slot,block,hash_=row[1:]
                 sig,raw=standalone.sign_transfer(recovery_payer,recipient,base58.b58decode(hash_),1_000_000)
                 if sig in signatures:
                     raise RuntimeError("recovery reused a previously submitted signature")
                 signatures.add(sig)
-                request=b"\x01"+int(slot).to_bytes(8,"little")+base58.b58decode(block)+len(raw).to_bytes(4,"big")+raw
-                def submit(peer):
-                    try:
-                        host,port=address(peer,7).rsplit(":",1)
-                        with socket.create_connection((host,int(port)),timeout=2) as sock:
-                            sock.sendall(request);return sock.recv(1)==b"\x01"
-                    except OSError:return False
                 client_times.setdefault("first_successor_submit_started", time.monotonic_ns())
-                while not any(await asyncio.gather(*(asyncio.to_thread(submit,p) for p in roster["wan"]))):await asyncio.sleep(.1)
+                while (rpc_slot := await asyncio.to_thread(submit_recovery, sig, raw, hash_)) is None:
+                    await asyncio.sleep(.1)
                 execution = agreed(await asyncio.gather(*(receipt(p,sig) for p in observers)))
                 print(*execution[1], flush=True)
                 await check_finality(sig, execution[1][2])
@@ -594,6 +612,18 @@ async def client(path,recover,restart=False,wait_after_takeover=False,show_block
                 if child["slot"] != int(slot)+1 or child["recent_blockhash"] == hash_ or int(execution[1][2]) != child["slot"]:
                     raise RuntimeError("recovery transfer did not execute in a fresh direct successor")
                 client_times.setdefault("first_successor_verified", time.monotonic_ns())
+                while True:
+                    response = await asyncio.to_thread(
+                        standalone.rpc, recovery_url, "getSignatureStatuses",
+                        [[sig], {"commitment": "finalized", "minContextSlot": rpc_slot}],
+                    )
+                    status = response["value"][0]
+                    if status is not None:
+                        if (status["err"] is not None or status["confirmationStatus"] != "finalized"
+                                or status["slot"] != child["slot"]):
+                            raise RuntimeError(f"WAN RPC disagrees with the verified recovery receipt: {status}")
+                        break
+                    await asyncio.sleep(.1)
                 await asyncio.gather(*(wait(p,"HEAD") for p in observers))
                 successors.append(dict(**child, parent_block_id=block, signature=sig))
                 if restart:

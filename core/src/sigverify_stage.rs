@@ -310,10 +310,10 @@ mod tests {
             }
             fn finalized(&self, _: Block) {}
 
-            fn recovery_bank(&self) -> Option<Arc<Bank>> {
+            fn recovery_bank(&self) -> Option<(u64, Arc<Bank>)> {
                 let ready = self.ready.load(Ordering::Acquire);
                 self.checked.send(ready).unwrap();
-                ready.then(|| self.bank.clone())
+                ready.then(|| (self.bank.slot(), self.bank.clone()))
             }
 
             fn submit_recovery_transaction(&self, wire: Vec<u8>) -> io::Result<Signature> {
