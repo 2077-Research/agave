@@ -175,8 +175,11 @@ def run(args):
             if returned!=sig: raise ValueError("RPC returned a different signature")
             def receipt():
                 status=rpc(url,"getSignatureStatuses",[[sig]])["value"][0]
-                if status and status["err"] is not None: raise RuntimeError(status["err"])
-                return status if status and status["confirmationStatus"]=="finalized" else None
+                if not status or status["confirmationStatus"] != "finalized":
+                    return None
+                if status["err"] is not None:
+                    raise RuntimeError(status["err"])
+                return status
             result=until(receipt,"finalized transfer")
             balance=rpc(url,"getBalance",[base58.b58encode(recipient).decode(),{"commitment":"finalized"}])["value"]
             if balance!=1_000_000: raise ValueError("unexpected recipient balance")
