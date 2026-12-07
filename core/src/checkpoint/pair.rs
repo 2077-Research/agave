@@ -17,7 +17,7 @@ use {
     std::{
         collections::{BTreeMap, VecDeque},
         io::{Read, Write},
-        net::{Shutdown, SocketAddr, TcpStream},
+        net::{Shutdown, SocketAddr, TcpListener, TcpStream},
         path::{Path, PathBuf},
         sync::{
             Arc,
@@ -26,13 +26,16 @@ use {
         thread,
         time::{Duration, Instant},
     },
+    tokio::sync::Semaphore,
 };
 
 const PAIR_QUEUE: usize = 4;
 const PAIR_WINDOW: usize = 4;
+const TCP_CONNECTIONS: usize = 4;
 const FRAME_HEADER: usize = 44;
 // Keep room for two maximum-size frames, counting queued originals and
-// everything written but still awaiting a durable receipt.
+// everything written but still awaiting a durable receipt. The receiver
+// applies the same byte budget across connections.
 const PAIR_BYTES: usize = 2 * (network::MAX_FRAME + FRAME_HEADER);
 const RECOVERY_SCAN: Duration = Duration::from_secs(1);
 const POLL_SCAN: Duration = Duration::from_millis(15);
@@ -150,18 +153,54 @@ pub(super) fn receive(
         )
         .map(Some);
     }
-    network::serve(addr, move |socket| {
-        socket.set_nodelay(true)?;
-        loop {
-            let mut header = [0; 40];
-            socket.read_exact(&mut header)?;
-            let id: Block = wincode::deserialize_exact(&header)?;
-            let raw = network::read_frame(socket)?;
-            originals.retain(id, &raw)?;
-            socket.write_all(&[1])?;
-        }
+    listen_tcp(TcpListener::bind(addr)?, move |id, raw| {
+        originals.retain(id, raw)
     })?;
     Ok(None)
+}
+
+fn listen_tcp(
+    listener: TcpListener,
+    retain: impl Fn(Block, &[u8]) -> Result<()> + Send + Sync + 'static,
+) -> Result<()> {
+    let connections = Arc::new(Semaphore::new(TCP_CONNECTIONS));
+    let bytes = Arc::new(Semaphore::new(PAIR_BYTES));
+    let retain = Arc::new(retain);
+    network::serve_listener(listener, move |mut socket| {
+        let permit = connections
+            .clone()
+            .try_acquire_owned()
+            .context("paired TCP connection limit reached")?;
+        let (bytes, retain) = (bytes.clone(), retain.clone());
+        socket.set_nodelay(true)?;
+        thread::Builder::new()
+            .name("paired-tcp-rx".into())
+            .spawn(move || {
+                let _permit = permit;
+                let result = (|| -> Result<()> {
+                    loop {
+                        let mut header = [0; FRAME_HEADER];
+                        socket.read_exact(&mut header)?;
+                        let id = wincode::deserialize_exact(&header[..40])?;
+                        let size = u32::from_be_bytes(header[40..].try_into()?);
+                        ensure!(
+                            size as usize <= network::MAX_FRAME,
+                            "oversized paired original"
+                        );
+                        let _bytes = bytes
+                            .try_acquire_many(size + FRAME_HEADER as u32)
+                            .context("paired TCP byte limit reached")?;
+                        let raw = network::read_payload(&mut socket, size as usize)?;
+                        retain(id, &raw)?;
+                        socket.write_all(&[1])?;
+                    }
+                })();
+                if let Err(error) = result {
+                    log::debug!("paired TCP original: {error:#}");
+                }
+            })?;
+        Ok(())
+    })
 }
 
 struct Delivery {
@@ -474,10 +513,7 @@ pub fn publish(ledger: &Path, secondary: &Path, peers: Peers, events: Option<&Pa
 
 #[cfg(test)]
 mod tests {
-    use {
-        super::*,
-        std::{io::ErrorKind, net::TcpListener},
-    };
+    use {super::*, std::io::ErrorKind};
 
     fn accept(listener: &TcpListener) -> Result<TcpStream> {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -513,6 +549,37 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    #[test]
+    fn paired_tcp_receives_from_two_connected_publishers() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        let custody = dir.path().to_path_buf();
+        listen_tcp(listener, move |id, raw| {
+            stream::retain(&custody, id, raw)?;
+            Ok(())
+        })?;
+        let mut first = network::connect(addr)?;
+        let send = |socket: &mut TcpStream, id: Block, raw: &[u8]| -> Result<()> {
+            socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+            socket.write_all(&wincode::serialize(&id)?)?;
+            network::write_frame(socket, raw)?;
+            let mut ack = [0];
+            socket.read_exact(&mut ack)?;
+            assert_eq!(ack, [1]);
+            assert_eq!(
+                std::fs::read(dir.path().join(format!("{}-{}", id.slot, id.block_id)))?,
+                raw
+            );
+            Ok(())
+        };
+        send(&mut first, Block::new_unique(1), b"first")?;
+        let mut second = network::connect(addr)?;
+        send(&mut second, Block::new_unique(2), b"second")?;
+        send(&mut first, Block::new_unique(3), b"first again")?;
+        Ok(())
     }
 
     #[test]

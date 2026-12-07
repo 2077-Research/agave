@@ -113,6 +113,17 @@ struct LocalContext {
     pub(crate) standstill_slot: Option<Slot>,
 }
 
+impl LocalContext {
+    fn prune_pending_fallback(&mut self, root: Slot, votes: &VoteHistory) {
+        self.pending_fallback
+            .retain(|block| block.slot > root && !fallback_vote_complete(votes, *block));
+    }
+}
+
+fn fallback_vote_complete(votes: &VoteHistory, block: Block) -> bool {
+    votes.its_over(block.slot) || votes.voted_notar_fallback(block.slot, block.block_id)
+}
+
 impl EventHandler {
     pub(crate) fn new(ctx: EventHandlerContext) -> Self {
         let t_event_handler = Builder::new()
@@ -234,6 +245,9 @@ impl EventHandler {
                 let root_slot = root_bank.slot().max(vctx.vote_history.root());
                 let votes = if let Some(event) = event {
                     if event.should_ignore(root_slot) {
+                        if let VotorEvent::SafeToNotar(block) = event {
+                            local_context.pending_fallback.remove(&block);
+                        }
                         local_context.stats.ignored = local_context.stats.ignored.saturating_add(1);
                         continue;
                     }
@@ -255,7 +269,6 @@ impl EventHandler {
                 } else {
                     // A leader can finish replay before its own shreds reach Blockstore.
                     // Check ordinary votes before handling any still-eligible fallback votes.
-                    ready = std::mem::take(&mut local_context.pending_fallback).into_iter();
                     local_context
                         .pending_blocks
                         .retain(|slot, _| *slot > root_slot && !vctx.vote_history.voted(*slot));
@@ -266,6 +279,8 @@ impl EventHandler {
                         &mut vctx,
                         &mut votes,
                     )?;
+                    local_context.prune_pending_fallback(root_slot, &vctx.vote_history);
+                    ready = std::mem::take(&mut local_context.pending_fallback).into_iter();
                     votes
                 };
 
@@ -486,6 +501,7 @@ impl EventHandler {
             // We have observed the safe to notar condition, and can send a notar fallback vote
             VotorEvent::SafeToNotar(block) => {
                 info!("{}: SafeToNotar {block:?}", local_context.my_pubkey);
+                local_context.pending_fallback.remove(&block);
                 Self::try_skip_window(
                     &local_context.my_pubkey,
                     block.slot,
@@ -493,11 +509,7 @@ impl EventHandler {
                     vctx,
                     &mut votes,
                 )?;
-                if vctx.vote_history.its_over(block.slot)
-                    || vctx
-                        .vote_history
-                        .voted_notar_fallback(block.slot, block.block_id)
-                {
+                if fallback_vote_complete(&vctx.vote_history, block) {
                     return Ok(votes);
                 }
                 info!(
@@ -509,7 +521,6 @@ impl EventHandler {
                     local_context.pending_fallback.insert(block);
                     return Ok(votes);
                 }
-                local_context.pending_fallback.remove(&block);
                 if let Some(bls_op) = record_admitted_vote(vote, vctx)? {
                     votes.push(bls_op);
                 }
@@ -779,6 +790,7 @@ impl EventHandler {
         local_context
             .pending_blocks
             .retain(|slot, _| *slot > effective_root && !vctx.vote_history.voted(*slot));
+        local_context.prune_pending_fallback(effective_root, &vctx.vote_history);
 
         // Advancing past the slot where standstill was detected is equivalent to observing the
         // later finalization that normally clears it.
@@ -1752,6 +1764,41 @@ mod tests {
     #[test]
     fn checkpoint_repair_retries_the_pending_fallback() {
         check_checkpoint_vote_retry(CheckpointRetry::Fallback);
+    }
+
+    #[test]
+    fn fallback_retries_prune_obsolete_blocks_and_keep_eligible_alternatives() {
+        let mut ctx = setup();
+        let root = 3;
+        let rooted = Block::new_unique(root);
+        let finalized = Block::new_unique(root + 1);
+        let voted = Block::new_unique(root + 2);
+        let alternate = Block::new_unique(voted.slot);
+        let skipped = Block::new_unique(root + 3);
+        let history = &mut ctx.voting_context.vote_history;
+        history.add_vote(Vote::new_notarization_vote(finalized));
+        history.add_vote(Vote::new_finalization_vote(finalized.slot));
+        history.add_vote(Vote::new_skip_vote(voted.slot));
+        history.add_vote(Vote::new_notarization_fallback_vote(voted));
+        history.add_vote(Vote::new_skip_vote(skipped.slot));
+        ctx.local_context
+            .pending_fallback
+            .extend([rooted, finalized, voted, alternate, skipped]);
+
+        ctx.local_context.prune_pending_fallback(root, history);
+        assert_eq!(
+            ctx.local_context.pending_fallback,
+            BTreeSet::from([alternate, skipped])
+        );
+
+        ctx.local_context.pending_fallback.insert(voted);
+        ctx.send_safe_to_notar_event(voted);
+        ctx.check_for_vote(&Vote::new_skip_vote(last_of_consecutive_leader_slots(
+            voted.slot,
+        )));
+        assert!(!ctx.local_context.pending_fallback.contains(&voted));
+        ctx.send_safe_to_notar_event(alternate);
+        ctx.check_for_vote(&Vote::new_notarization_fallback_vote(alternate));
     }
 
     #[test]

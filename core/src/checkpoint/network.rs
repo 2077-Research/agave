@@ -59,15 +59,24 @@ pub fn serve(
     addr: SocketAddr,
     mut handle: impl FnMut(&mut TcpStream) -> Result<()> + Send + 'static,
 ) -> Result<()> {
-    let listener = TcpListener::bind(addr)?;
-    thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let mut stream = stream;
-            if let Err(e) = stream_timeout(&stream).and_then(|_| handle(&mut stream)) {
-                log::debug!("checkpoint request: {e:#}");
+    serve_listener(TcpListener::bind(addr)?, move |mut stream| {
+        handle(&mut stream)
+    })
+}
+
+pub(super) fn serve_listener(
+    listener: TcpListener,
+    mut handle: impl FnMut(TcpStream) -> Result<()> + Send + 'static,
+) -> Result<()> {
+    thread::Builder::new()
+        .name("checkpoint-listener".into())
+        .spawn(move || {
+            for stream in listener.incoming().flatten() {
+                if let Err(e) = stream_timeout(&stream).and_then(|_| handle(stream)) {
+                    log::debug!("checkpoint request: {e:#}");
+                }
             }
-        }
-    });
+        })?;
     Ok(())
 }
 pub(super) fn write_frame(stream: &mut TcpStream, bytes: &[u8]) -> Result<()> {
@@ -85,6 +94,10 @@ fn read_frame_limit(stream: &mut impl Read, limit: usize) -> Result<Vec<u8>> {
     stream.read_exact(&mut size)?;
     let size = u32::from_be_bytes(size) as usize;
     ensure!(size <= limit, "oversized checkpoint");
+    read_payload(stream, size)
+}
+
+pub(super) fn read_payload(stream: &mut impl Read, size: usize) -> Result<Vec<u8>> {
     let mut raw = Vec::new();
     stream.take(size as u64).read_to_end(&mut raw)?;
     if raw.len() != size {
