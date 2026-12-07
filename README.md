@@ -12,7 +12,7 @@
 
 # WAN vs. LAN performance
 
-We tested four Agave validators with one unpaced transfer client at five slot targets. At 100 ms, peak observed LAN throughput was 48,574 finalized transfers/s. The paired WAN run reached 10,148 finalized transfers/s. [Results and benchmark commands](benchmarks/wan-vs-lan/README.md)
+At a 100 ms slot target, four stock Agave validators finalized 48,574 transfers/s on LAN and 10,148 transfers/s on WAN with one unpaced transfer client. [Results and benchmark commands](benchmarks/wan-vs-lan/README.md)
 
 # Building
 

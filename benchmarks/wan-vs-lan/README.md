@@ -6,7 +6,7 @@ Each validator had a 12-core AMD EPYC 4484PX and 96 GB of RAM. The client had a 
 
 ## Finalized throughput
 
-Each row pairs the peak observed LAN throughput at that slot target with the corresponding WAN result. End-to-end TPS counts successful client transfers in blocks that reached finality during a 60-second window after eight seconds of warmup.
+End-to-end TPS counts successful client transfers in blocks that reached finality during a 60-second window after eight seconds of warmup.
 
 | Slot target | Agave build | LAN finalized TPS | WAN finalized TPS | LAN / WAN |
 |---:|---|---:|---:|---:|
@@ -18,7 +18,7 @@ Each row pairs the peak observed LAN throughput at that slot target with the cor
 
 For the 200 ms LAN result, RPC transaction history was unavailable during the count. We recovered the count from the stopped ingress validator's ledger by following the finalized parent chain between the original measurement roots.
 
-In the reported 100 ms pair, the unpaced client logged 23.85 million successful QUIC sends on LAN and 3.57 million on WAN over the full generator runs.
+At 100 ms, the unpaced client logged 23.85 million successful QUIC sends on LAN and 3.57 million on WAN over the full generator runs.
 
 The 200 and 100 ms targets used stock Agave. Stock Agave reserves 56 ms to finish and propagate a block, which consumes the entire first slot of a normal leader turn at the three shorter targets. The 50, 20 and 10 ms targets used a build that scales this reserve with the slot duration. [Timing patch](short-slots.patch)
 
