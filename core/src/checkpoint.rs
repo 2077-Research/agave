@@ -119,6 +119,7 @@ struct Admitted {
 #[derive(Default)]
 struct History {
     root: Option<Block>,
+    pending_root: Option<Block>,
     blocks: BTreeMap<Block, Admitted>,
     extended: BTreeSet<Block>,
     proposals: BTreeMap<Block, recovery::Proposal>,
@@ -269,25 +270,29 @@ impl Replica {
         let sig =
             recovery::check_input(&bank, &wire, TransactionVerificationMode::FullVerification)?;
         let mut pool = self.sends.lock().unwrap();
-        if !pool.contains_key(&sig) {
-            let capacity = crate::banking_stage::TOTAL_BUFFERED_PACKETS;
-            if pool.len() >= capacity && !make_send_room(&mut pool, bank.last_blockhash(), capacity)
-            {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::WouldBlock,
-                    "recovery transaction buffer is full",
-                )
-                .into());
+        let now = Instant::now();
+        if let Some(send) = pool.get(&sig) {
+            if !send.expired(now) {
+                return Ok(sig);
             }
-            pool.insert(
-                sig,
-                QueuedSend {
-                    wire: Arc::new(wire),
-                    received: Instant::now(),
-                    rejected_at: None,
-                },
-            );
+            pool.shift_remove(&sig);
         }
+        let capacity = crate::banking_stage::TOTAL_BUFFERED_PACKETS;
+        if pool.len() >= capacity && !make_send_room(&mut pool, bank.last_blockhash(), capacity) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "recovery transaction buffer is full",
+            )
+            .into());
+        }
+        pool.insert(
+            sig,
+            QueuedSend {
+                wire: Arc::new(wire),
+                received: now,
+                rejected_at: None,
+            },
+        );
         Ok(sig)
     }
     fn offer_head(&self, history: &History, parent: Block) -> Result<Block, OfferDecision> {
@@ -744,7 +749,7 @@ impl Replica {
         if let Some(root) = native_root
             && root.slot >= self.start
         {
-            self.apply_finalized(root)?;
+            self.apply_finalized(root, &mut self.history.lock().unwrap())?;
         }
         self.observe_root(&self.history.lock().unwrap())
     }
@@ -757,8 +762,18 @@ impl Replica {
         Ok(())
     }
 
-    fn apply_finalized(&self, block: Block) -> Result<()> {
-        let mut history = self.history.lock().unwrap();
+    fn apply_pending_finalized(&self, history: &mut History) {
+        if let Some(block) = history.pending_root {
+            if let Err(error) = self.apply_finalized(block, history) {
+                error!("cannot apply finalized recovery state at {block:?}: {error:#}");
+            } else {
+                history.pending_root = None;
+                let _ = self.proposal_update.try_send(());
+            }
+        }
+    }
+
+    fn apply_finalized(&self, block: Block, history: &mut History) -> Result<()> {
         if history.root.is_some_and(|root| block.slot < root.slot) {
             return Ok(());
         }
@@ -782,7 +797,7 @@ impl Replica {
             "WAN ancestry misses finalized root"
         );
         for id in path.into_iter().rev() {
-            self.admit_locked(id, &mut history)?;
+            self.admit_locked(id, history)?;
             let state = history.blocks[&id];
             let checkpoint = !state.recovering
                 && history
@@ -820,12 +835,12 @@ impl Replica {
             }
             saved.save(&self.dir)?;
             history.root = Some(id);
-            self.prune(id, &mut history);
+            self.prune(id, history);
             if checkpoint {
                 stream::trace_pair("checkpoint-applied", state.head, id);
             }
         }
-        self.observe_root(&history)
+        self.observe_root(history)
     }
     fn prune(&self, root: Block, history: &mut History) {
         let state = history.blocks[&root];
@@ -957,11 +972,19 @@ impl CheckpointPolicy for Replica {
             .expect("serializable checkpoint")
     }
     fn finalized(&self, block: Block) {
-        if let Err(e) = self.apply_finalized(block) {
-            error!("cannot apply finalized recovery state at {block:?}: {e:#}");
-        } else {
-            let _ = self.proposal_update.try_send(());
+        let mut history = self.history.lock().unwrap();
+        if let Some(pending) = history.pending_root {
+            if block.slot < pending.slot {
+                return;
+            }
+            if block.slot == pending.slot && block != pending {
+                error!("conflicting finalized WAN roots at the same slot: {pending:?}, {block:?}");
+                return;
+            }
         }
+        // The newest native root includes its predecessors in the finalization path.
+        history.pending_root = Some(block);
+        self.apply_pending_finalized(&mut history);
     }
     fn protect(&self, block: Block) -> bool {
         match self.admit(block) {
@@ -1180,7 +1203,7 @@ mod tests {
         assert!(replica.submit_recovery_transaction(first.clone()).is_err());
         assert!(replica.sends.lock().unwrap().is_empty());
 
-        replica.apply_finalized(takeover).unwrap();
+        replica.finalized(takeover);
         assert_eq!(
             replica.recovery_bank().unwrap().1.last_blockhash(),
             initial.last_blockhash()
@@ -1214,10 +1237,17 @@ mod tests {
             assert!(make_send_room(&mut pool, initial.last_blockhash(), 1));
             assert!(pool.is_empty());
         }
+        let signature = replica.submit_recovery_transaction(first.clone()).unwrap();
+        let expired = Instant::now() - RECOVERY_TRANSACTION_TTL;
+        replica.sends.lock().unwrap()[&signature].received = expired;
         replica.submit_send(anchor, first.clone()).unwrap();
-        replica
-            .submit_recovery_transaction(first.clone())
-            .unwrap();
+        let refreshed = replica.sends.lock().unwrap()[&signature].received;
+        assert!(refreshed > expired);
+        assert_eq!(
+            replica.submit_recovery_transaction(first.clone()).unwrap(),
+            signature
+        );
+        assert_eq!(replica.sends.lock().unwrap()[&signature].received, refreshed);
         let conflict = solana_system_transaction::transfer(
             &genesis.mint_keypair,
             &recipient,
@@ -1273,7 +1303,7 @@ mod tests {
             replica.banks.lock().unwrap()[&app2].get_balance(&recipient),
             4_000_000
         );
-        replica.apply_finalized(block2).unwrap();
+        replica.finalized(block2);
         assert_eq!(replica.history.lock().unwrap().blocks.len(), 1);
         assert_eq!(replica.banks.lock().unwrap().len(), 1);
         assert!(replica.sends.lock().unwrap().is_empty());

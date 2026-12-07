@@ -2135,7 +2135,10 @@ impl JsonRpcRequestProcessor {
         pubkey: &Pubkey,
         commitment: Option<CommitmentConfig>,
     ) -> Result<RpcResponse<UiTokenAmount>> {
-        let bank = self.bank(commitment)?;
+        let (slot, bank) = self.account_bank(RpcContextConfig {
+            commitment,
+            min_context_slot: None,
+        })?;
         let account = bank.get_account(pubkey).ok_or_else(|| {
             Error::invalid_params("Invalid param: could not find account".to_string())
         })?;
@@ -2151,7 +2154,7 @@ impl JsonRpcRequestProcessor {
             .expect("Token account mint should be convertible to Pubkey");
         let (_, data) = get_mint_owner_and_additional_data(&bank, mint)?;
         let balance = token_amount_to_ui_amount_v3(token_account.base.amount, &data);
-        Ok(new_response(&bank, balance))
+        Ok(response_at(slot, balance))
     }
 
     pub fn get_token_supply(
@@ -2159,7 +2162,10 @@ impl JsonRpcRequestProcessor {
         mint: &Pubkey,
         commitment: Option<CommitmentConfig>,
     ) -> Result<RpcResponse<UiTokenAmount>> {
-        let bank = self.bank(commitment)?;
+        let (slot, bank) = self.account_bank(RpcContextConfig {
+            commitment,
+            min_context_slot: None,
+        })?;
         let mint_account = bank.get_account(mint).ok_or_else(|| {
             Error::invalid_params("Invalid param: could not find account".to_string())
         })?;
@@ -2190,7 +2196,7 @@ impl JsonRpcRequestProcessor {
                 scaled_ui_amount_config,
             },
         );
-        Ok(new_response(&bank, supply))
+        Ok(response_at(slot, supply))
     }
 
     fn get_latest_blockhash(&self, config: RpcContextConfig) -> Result<RpcResponse<RpcBlockhash>> {
@@ -2399,12 +2405,6 @@ fn _send_transaction(
     durable_nonce_info: Option<(Pubkey, Hash)>,
     max_retries: Option<usize>,
 ) -> Result<String> {
-    let policy = meta.checkpoint_policy();
-    if let Some(policy) = &policy {
-        policy
-            .submit_recovery_transaction(wire_transaction.clone())
-            .map_err(|err| Error::invalid_params(err.to_string()))?;
-    }
     let transaction_info = TransactionInfo::new(
         message_hash,
         signature,
@@ -2415,9 +2415,14 @@ fn _send_transaction(
         max_retries,
         None,
     );
-    if policy.is_some() {
+    if let Some(policy) = meta.checkpoint_policy() {
+        // Expire forwarding by the time the local recovery submission expires.
+        let transaction_info = transaction_info.with_recovery_deadline();
+        policy
+            .submit_recovery_transaction(transaction_info.wire_transaction.clone())
+            .map_err(|err| Error::invalid_params(err.to_string()))?;
         meta.transaction_sender
-            .send(transaction_info.with_recovery_deadline())
+            .send(transaction_info)
             .map_err(|_| Error::internal_error())?;
         return Ok(signature.to_string());
     }
@@ -7364,6 +7369,42 @@ pub mod tests {
         let leader = *bank.leader();
         let recovery = Arc::new(Bank::new_from_parent(bank, leader, 1));
         recovery.process_transaction(&tx).unwrap();
+        let mint = Pubkey::new_unique();
+        let token_account = Pubkey::new_unique();
+        let mut mint_data = vec![0; Mint::LEN];
+        Mint::pack(
+            Mint {
+                supply: 500,
+                decimals: 2,
+                is_initialized: true,
+                ..Mint::default()
+            },
+            &mut mint_data,
+        )
+        .unwrap();
+        let mut token_data = vec![0; TokenAccount::LEN];
+        TokenAccount::pack(
+            TokenAccount {
+                mint,
+                owner: recipient,
+                amount: 420,
+                state: TokenAccountState::Initialized,
+                ..TokenAccount::default()
+            },
+            &mut token_data,
+        )
+        .unwrap();
+        for (pubkey, data) in [(mint, mint_data), (token_account, token_data)] {
+            recovery.store_account(
+                &pubkey,
+                &AccountSharedData::from(Account {
+                    lamports: recovery.get_minimum_balance_for_rent_exemption(data.len()),
+                    data,
+                    owner: spl_token_interface::id(),
+                    ..Account::default()
+                }),
+            );
+        }
         recovery.freeze();
         *policy.bank.write().unwrap() = recovery.clone();
 
@@ -7391,6 +7432,19 @@ pub mod tests {
                 &value["lamports"]
             };
             assert_eq!(balance, &json!(amount));
+        }
+        for (method, pubkey, amount) in [
+            ("getTokenAccountBalance", token_account, "420"),
+            ("getTokenSupply", mint, "500"),
+        ] {
+            let request = create_test_request(
+                method,
+                Some(json!([pubkey.to_string(), {"commitment": "finalized"}])),
+            );
+            let response = serde_json::to_value(rpc.handle_request_sync(request)).unwrap();
+            assert_eq!(response["result"]["context"]["slot"], json!(slot));
+            assert_eq!(response["result"]["value"]["amount"], json!(amount));
+            assert_eq!(response["result"]["value"]["decimals"], json!(2));
         }
         assert_eq!(
             rpc.meta

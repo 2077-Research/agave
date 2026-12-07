@@ -108,6 +108,10 @@ impl TransactionInfo {
         self
     }
 
+    fn recovery_expired(&self, now: Instant) -> bool {
+        self.recovery_deadline.is_some_and(|deadline| now >= deadline)
+    }
+
     fn get_max_retries(
         &self,
         default_max_retries: Option<usize>,
@@ -163,6 +167,21 @@ impl Default for Config {
 /// The maximum duration the retry thread may be configured to sleep before
 /// processing the transactions that need to be retried.
 pub const MAX_RETRY_SLEEP_MS: u64 = 1000;
+
+fn contains_live_submission(
+    transactions: &mut HashMap<Signature, TransactionInfo>,
+    signature: Signature,
+    now: Instant,
+) -> bool {
+    match transactions.entry(signature) {
+        Entry::Occupied(entry) if entry.get().recovery_expired(now) => {
+            entry.remove();
+            false
+        }
+        Entry::Occupied(_) => true,
+        Entry::Vacant(_) => false,
+    }
+}
 
 impl SendTransactionService {
     pub fn new(
@@ -239,21 +258,20 @@ impl SendTransactionService {
                         Err(RecvTimeoutError::Timeout) => {}
                         Ok(transaction_info) => {
                             stats.received_transactions.fetch_add(1, Ordering::Relaxed);
-                            let entry = transactions.entry(transaction_info.signature);
-                            let mut new_transaction = false;
-                            if let Entry::Vacant(_) = entry
-                                && !retry_transactions
-                                    .lock()
-                                    .unwrap()
-                                    .contains_key(&transaction_info.signature)
+                            let signature = transaction_info.signature;
+                            let now = Instant::now();
+                            if contains_live_submission(&mut transactions, signature, now)
+                                || contains_live_submission(
+                                    &mut retry_transactions.lock().unwrap(),
+                                    signature,
+                                    now,
+                                )
                             {
-                                entry.or_insert(transaction_info);
-                                new_transaction = true;
-                            }
-                            if !new_transaction {
                                 stats
                                     .received_duplicate_transactions
                                     .fetch_add(1, Ordering::Relaxed);
+                            } else {
+                                transactions.insert(signature, transaction_info);
                             }
                         }
                     }
@@ -400,14 +418,15 @@ impl SendTransactionService {
             .get()
             .and_then(|policy| policy.recovery_bank());
 
+        let now = Instant::now();
         transactions.retain(|signature, transaction_info| {
+            if transaction_info.recovery_expired(now) {
+                result.expired += 1;
+                stats.expired_transactions.fetch_add(1, Ordering::Relaxed);
+                return false;
+            }
             let (working_bank, root_bank) =
-                if let Some(deadline) = transaction_info.recovery_deadline {
-                    if Instant::now() >= deadline {
-                        result.expired += 1;
-                        stats.expired_transactions.fetch_add(1, Ordering::Relaxed);
-                        return false;
-                    }
+                if transaction_info.recovery_deadline.is_some() {
                     let Some((_, bank)) = &recovery_bank else {
                         return true;
                     };
@@ -574,6 +593,33 @@ mod test {
     };
 
     const GENESIS_LAMPORTS: u64 = 10_000_000_000;
+
+    #[test]
+    fn expired_recovery_retry_allows_resubmission() {
+        let signature = Signature::default();
+        let transaction = || {
+            TransactionInfo::new(
+                Hash::default(),
+                signature,
+                Hash::default(),
+                Vec::new(),
+                0,
+                None,
+                None,
+                None,
+            )
+        };
+        let recovery = transaction().with_recovery_deadline();
+        let deadline = recovery.recovery_deadline.unwrap();
+        let before = deadline - Duration::from_millis(1);
+        let mut transactions = HashMap::from([(signature, recovery)]);
+        assert!(contains_live_submission(&mut transactions, signature, before));
+        assert!(!contains_live_submission(&mut transactions, signature, deadline));
+        assert!(transactions.is_empty());
+
+        transactions.insert(signature, transaction());
+        assert!(contains_live_submission(&mut transactions, signature, deadline));
+    }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn service_exit() {

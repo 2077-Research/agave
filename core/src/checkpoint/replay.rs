@@ -1,7 +1,7 @@
 //! Execute streamed blocks on unrooted native banks. WAN finality selects the
 //! chain to persist in the source ledger.
 use super::{
-    PrimaryReplay,
+    PrimaryReplay, Replica,
     recovery::ApplicationBank,
     stream::{self, Custody, Seal},
 };
@@ -22,7 +22,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     thread,
     time::{Duration, Instant},
 };
@@ -49,22 +49,35 @@ pub(super) struct SourceReplay {
     finality: Arc<Mutex<Option<(Block, bool)>>>,
 }
 impl SourceReplay {
+    pub fn new() -> (Self, Receiver<()>) {
+        let (wake, requests) = crossbeam_channel::bounded(1);
+        (
+            Self {
+                states: Arc::default(),
+                wake,
+                finality: Arc::default(),
+            },
+            requests,
+        )
+    }
+
     pub fn start(
+        &self,
         dir: &Path,
-        replay: Arc<PrimaryReplay>,
-        custody: Arc<Custody>,
-        recovery: bool,
-        proposal_update: Sender<()>,
-    ) -> Result<Self> {
+        replica: &Arc<Replica>,
+        requests: Receiver<()>,
+    ) -> Result<()> {
         let temp = tempfile::Builder::new()
             .prefix("unrooted-")
             .tempdir_in(dir)?;
         let speculative = Blockstore::open(temp.path())?;
-        let (wake, requests) = crossbeam_channel::bounded(1);
-        let states = Arc::new(Mutex::new(BTreeMap::new()));
-        let jobs = states.clone();
-        let finality = Arc::new(Mutex::new(None));
-        let committed = finality.clone();
+        let replay = replica.replay.lock().unwrap().clone();
+        let custody = replica.custody.clone().context("missing source custody")?;
+        let recovery = replica.control.is_some();
+        let proposal_update = replica.proposal_update.clone();
+        let jobs = self.states.clone();
+        let committed = self.finality.clone();
+        let replica = Arc::downgrade(replica);
         thread::Builder::new()
             .name("source-replay".into())
             .spawn(move || {
@@ -76,17 +89,14 @@ impl SourceReplay {
                     recovery,
                     jobs,
                     proposal_update,
+                    replica,
                     pool: ReplayVerificationWorkerPool::new(
                         thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::MIN),
                     ),
                 };
                 worker.run(requests, committed);
             })?;
-        Ok(Self {
-            states,
-            wake,
-            finality,
-        })
+        Ok(())
     }
 
     pub fn request(
@@ -163,7 +173,15 @@ struct Worker {
     recovery: bool,
     jobs: Arc<Mutex<BTreeMap<Key, State>>>,
     proposal_update: Sender<()>,
+    replica: Weak<Replica>,
 }
+
+fn retry_finalized(replica: &Weak<Replica>) {
+    if let Some(replica) = replica.upgrade() {
+        replica.apply_pending_finalized(&mut replica.history.lock().unwrap());
+    }
+}
+
 impl Worker {
     fn run(&mut self, requests: Receiver<()>, finality: Arc<Mutex<Option<(Block, bool)>>>) {
         let mut waiting = BTreeMap::<Block, BTreeSet<Block>>::new();
@@ -182,6 +200,9 @@ impl Worker {
                     if let Err(e) = self.commit(head) {
                         log::warn!("cannot persist finalized source: {e:#}");
                         needs_commit = true;
+                    } else {
+                        // A successor may need this source bank to be rooted.
+                        retry_finalized(&self.replica);
                     }
                 }
                 if recovering && !needs_commit {
@@ -243,6 +264,7 @@ impl Worker {
                     _ => None,
                 })
                 .collect();
+            let mut replay_completed = false;
             for (key, raw) in jobs {
                 let mut missing = None;
                 let result = self.prepare(key.0, &raw, &mut missing);
@@ -253,6 +275,7 @@ impl Worker {
                 match result {
                     Ok((id, bank)) => {
                         *state = State::Ready(id, bank);
+                        replay_completed = true;
                         #[cfg(feature = "handover-test")]
                         stream::trace_pair("ready", id, key.0);
                         let _ = self.proposal_update.try_send(());
@@ -278,6 +301,9 @@ impl Worker {
                 }
                 drop(jobs);
                 let _ = self.custody.notify.try_send(());
+            }
+            if replay_completed {
+                retry_finalized(&self.replica);
             }
             let root = self.replay.bank().slot();
             waiting.retain(|parent, _| parent.slot >= root);
@@ -636,12 +662,7 @@ mod tests {
         let replay = PrimaryReplay::from_genesis(&genesis_path, &dir.join("replay"))?;
         let wan = Arc::new(Blockstore::open(&dir.join("wan"))?);
         let mut replica = Replica::new(1, wan, dir.join("custody"), replay)?;
-        let (wake, _requests) = crossbeam_channel::bounded(1);
-        replica.source = Some(SourceReplay {
-            states: Arc::default(),
-            wake,
-            finality: Arc::default(),
-        });
+        replica.source = Some(SourceReplay::new().0);
         replica.cadence = Some(Cadence {
             blocks,
             age: Duration::from_millis(450),
@@ -699,12 +720,12 @@ mod tests {
     }
 
     #[test]
-    fn neutral_child_waits_for_its_parent_checkpoint() -> Result<()> {
-        use super::super::{Record, read_record, tests::wan_record};
+    fn neutral_child_finalizes_after_parent_replay_without_another_root() -> Result<()> {
+        use super::super::{Record, progress::Progress, read_record, tests::wan_record};
         use solana_runtime::checkpoint::CheckpointPolicy;
 
         let dir = tempfile::tempdir()?;
-        let replica = adaptive_replica(dir.path(), 4)?;
+        let replica = Arc::new(adaptive_replica(dir.path(), 4)?);
         let source_parent = replica.replay.lock().unwrap().anchor();
         let source_tip = Block::new_unique(source_parent.slot + 1);
         let native_parent = Block {
@@ -726,12 +747,24 @@ mod tests {
         assert!(record.effect.is_none());
         assert!(!replica.protect(child));
 
+        replica.finalized(parent);
+        replica.finalized(child);
+        replica.finalized(parent);
+        assert_eq!(replica.history.lock().unwrap().pending_root, Some(child));
+        assert!(Progress::load(&replica.dir)?.is_none());
+
         replica.source.as_ref().unwrap().states.lock().unwrap().insert(
             (source_parent, solana_sha256_hasher::hash(&batch)),
             State::Ready(source_tip, None),
         );
+        retry_finalized(&Arc::downgrade(&replica));
+        let saved = Progress::load(&replica.dir)?.context("no saved WAN root after replay")?;
+        assert_eq!(saved.native, child);
+        assert_eq!(saved.application, source_tip);
         assert!(replica.protect(child));
         let history = replica.history.lock().unwrap();
+        assert_eq!(history.root, Some(child));
+        assert!(history.pending_root.is_none());
         assert_eq!(history.blocks[&child].head, source_tip);
         assert!(!history.blocks[&child].recovering);
         Ok(())

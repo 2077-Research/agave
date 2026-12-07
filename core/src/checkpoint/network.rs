@@ -791,11 +791,8 @@ pub fn configured_replica() -> Option<std::sync::Arc<crate::validator::Checkpoin
             )?);
         }
         replica.restore(native.block_id().map(|block_id|Block {slot:native.slot(),block_id}))?;
-        if let Some(custody) = &replica.custody {
-            let source = super::replay::SourceReplay::start(
-                &dir, replica.replay.lock().unwrap().clone(), custody.clone(), replica.control.is_some(),
-                replica.proposal_update.clone(),
-            )?;
+        let source_requests = if replica.custody.is_some() {
+            let (source, requests) = super::replay::SourceReplay::new();
             let history = replica.history.lock().unwrap();
             if let Some(root) = history.root {
                 let state = history.blocks[&root];
@@ -803,8 +800,14 @@ pub fn configured_replica() -> Option<std::sync::Arc<crate::validator::Checkpoin
             }
             drop(history);
             replica.source = Some(source);
-        }
+            Some(requests)
+        } else {
+            None
+        };
         let replica = Arc::new(replica);
+        if let (Some(source), Some(requests)) = (&replica.source, source_requests) {
+            source.start(&dir, &replica, requests)?;
+        }
         if let Ok(listen) = env::var("AGAVE_OFFER_LISTEN") {
             let addresses = |value: &str| {
                 value
