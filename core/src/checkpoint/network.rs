@@ -1,23 +1,25 @@
 //! Direct demo transport for certified Agave source blocks.
-use super::{Batch, Cadence, OfferDecision, PrimaryBlock, Replica, stream};
-use agave_votor_messages::consensus_message::Block;
-use anyhow::{Context, Result, ensure};
-use solana_entry::block_component::{
-    BlockComponent, BlockFinalizationCert, VersionedBlockFooter, VersionedBlockMarker,
-};
-use solana_ledger::{
-    blockstore::{Blockstore, error::BlockstoreError},
-    blockstore_meta::BlockLocation,
-    blockstore_options::{AccessType, BlockstoreOptions},
-};
-use std::{
-    fs,
-    io::{Read, Write},
-    net::{SocketAddr, TcpListener, TcpStream},
-    path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex},
-    thread,
-    time::Duration,
+use {
+    super::{Batch, Cadence, OfferDecision, PrimaryBlock, Replica, stream},
+    agave_votor_messages::consensus_message::Block,
+    anyhow::{Context, Result, ensure},
+    solana_entry::block_component::{
+        BlockComponent, BlockFinalizationCert, VersionedBlockFooter, VersionedBlockMarker,
+    },
+    solana_ledger::{
+        blockstore::{Blockstore, error::BlockstoreError},
+        blockstore_meta::BlockLocation,
+        blockstore_options::{AccessType, BlockstoreOptions},
+    },
+    std::{
+        fs,
+        io::{self, Read, Write},
+        net::{SocketAddr, TcpListener, TcpStream},
+        path::{Path, PathBuf},
+        sync::{Arc, Condvar, Mutex},
+        thread,
+        time::Duration,
+    },
 };
 
 pub fn read_ledger(path: &Path) -> Result<Blockstore> {
@@ -78,15 +80,27 @@ pub fn read_frame(stream: &mut TcpStream) -> Result<Vec<u8>> {
     read_frame_limit(stream, MAX_FRAME)
 }
 
-fn read_frame_limit(stream: &mut TcpStream, limit: usize) -> Result<Vec<u8>> {
+fn read_frame_limit(stream: &mut impl Read, limit: usize) -> Result<Vec<u8>> {
     let mut size = [0; 4];
     stream.read_exact(&mut size)?;
     let size = u32::from_be_bytes(size) as usize;
     ensure!(size <= limit, "oversized checkpoint");
     let mut raw = Vec::new();
     stream.take(size as u64).read_to_end(&mut raw)?;
-    ensure!(raw.len() == size, "incomplete frame");
+    if raw.len() != size {
+        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "incomplete frame").into());
+    }
     Ok(raw)
+}
+
+#[cfg(test)]
+#[test]
+fn interrupted_proof_frame_is_a_retryable_read_error() {
+    let error = read_frame_limit(&mut &[0, 0, 0, 2, 1][..], 2).unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<io::Error>().unwrap().kind(),
+        io::ErrorKind::UnexpectedEof,
+    );
 }
 
 // A relayed seal carries only the bounded native certificate and the range.
@@ -110,7 +124,8 @@ fn receive_offer(
     );
     seal.tip(parent, &replica.replay.lock().unwrap())?;
     let decision = replica.offer(parent, seal.last, Arc::new(raw));
-    if decision == OfferDecision::Retained || (event == "offered" && decision == OfferDecision::Known)
+    if decision == OfferDecision::Retained
+        || (event == "offered" && decision == OfferDecision::Known)
     {
         stream::trace_pair(event, seal.last, parent);
     }
@@ -301,14 +316,14 @@ fn scan_certificates(
         }
         scanned = slot;
         let dead = store.is_dead(slot);
-        if !dead && !meta.is_full() {
+        let full = meta.is_full();
+        if !dead && !full && slot > root {
             unresolved = true;
-            continue;
         }
         if !unresolved {
             resume = slot;
         }
-        if dead {
+        if dead || !full {
             continue;
         }
         // Agave sends the footer before the terminal tick. Start on a complete
@@ -441,6 +456,15 @@ fn certificate_scan_revisits_late_carrier() -> Result<()> {
     assert_eq!((resume, certificate), (1, None));
     store.insert_shreds(vec![last], true)?;
     assert_eq!(scan_certificates(&store, resume, 0)?, (2, Some(cert)));
+
+    // A skipped partial slot behind a newer root no longer holds the cursor.
+    let mut skipped = certificate_carrier_shreds(&signer, 4, &block(None)?);
+    skipped.pop().unwrap();
+    store.insert_shreds(skipped, true)?;
+    store.insert_shreds(certificate_carrier_shreds(&signer, 5, &block(None)?), true)?;
+    assert_eq!(scan_certificates(&store, 3, 0)?, (3, None));
+    store.set_roots([5].iter())?;
+    assert_eq!(scan_certificates(&store, 3, 0)?, (5, None));
     Ok(())
 }
 
@@ -716,11 +740,11 @@ fn push_inner(peer: SocketAddr, dir: PathBuf, mut head: Block, wake: Option<Arc<
             let before = wake.as_deref().map(|(value, _)| *value.lock().unwrap());
             let once = || -> Result<OfferProgress> {
                 let raw = fs::read(path(&dir, head))?;
-                let (last,slot) = if let Some(seal) = super::stream::Seal::decode(&raw)? {
-                    (Some(seal.last),seal.last.slot)
+                let (last, slot) = if let Some(seal) = super::stream::Seal::decode(&raw)? {
+                    (Some(seal.last), seal.last.slot)
                 } else {
-                    let batch:Batch=wincode::deserialize_exact(&raw)?;
-                    (None,batch.blocks[usize::try_from(batch.count)?-1].slot)
+                    let batch: Batch = wincode::deserialize_exact(&raw)?;
+                    (None, batch.blocks[usize::try_from(batch.count)? - 1].slot)
                 };
                 let mut s = connect(peer)?;
                 s.write_all(&wincode::serialize(&head)?)?;
@@ -773,7 +797,7 @@ pub fn configured_replica() -> Option<std::sync::Arc<crate::validator::Checkpoin
             .then(|| stream::Custody::open(&dir, &replay))
             .transpose()?;
         let mut replica = super::Replica::new(1, store, dir.join("custody"), replay)?;
-        replica.custody=custody.map(Arc::new);
+        replica.custody = custody.map(Arc::new);
         if let Ok(age) = env::var("AGAVE_CHECKPOINT_AGE_MS") {
             let age = Duration::from_millis(age.parse()?);
             let blocks = env::var("AGAVE_CHECKPOINT_MAX_BLOCKS")?.parse()?;
@@ -790,7 +814,10 @@ pub fn configured_replica() -> Option<std::sync::Arc<crate::validator::Checkpoin
                 Duration::from_millis(stall.parse()?),
             )?);
         }
-        replica.restore(native.block_id().map(|block_id|Block {slot:native.slot(),block_id}))?;
+        replica.restore(native.block_id().map(|block_id| Block {
+            slot: native.slot(),
+            block_id,
+        }))?;
         let source_requests = if replica.custody.is_some() {
             let (source, requests) = super::replay::SourceReplay::new();
             let history = replica.history.lock().unwrap();
@@ -877,9 +904,12 @@ pub fn configured_replica() -> Option<std::sync::Arc<crate::validator::Checkpoin
                         receiver.recovery_bank_at(None)?;
                         let mut head = [0; 40];
                         s.read_exact(&mut head)?;
-                        let result = receiver.submit_send(wincode::deserialize_exact(&head)?, read_frame(s)?);
+                        let wire = read_frame_limit(s, solana_message::v1::MAX_TRANSACTION_SIZE)?;
+                        let result = receiver.submit_send(wincode::deserialize_exact(&head)?, wire);
                         if let Err(e) = result {
-                            if e.downcast_ref::<std::io::Error>().is_some_and(|e|e.kind()==std::io::ErrorKind::WouldBlock) {
+                            if e.downcast_ref::<std::io::Error>()
+                                .is_some_and(|e| e.kind() == std::io::ErrorKind::WouldBlock)
+                            {
                                 s.write_all(&[2])?; // Retry after native transaction buffer backpressure.
                                 return Ok(());
                             }
@@ -925,7 +955,10 @@ pub fn configured_replica() -> Option<std::sync::Arc<crate::validator::Checkpoin
 
 #[cfg(test)]
 mod offer_tests {
-    use {super::*, crate::checkpoint::{MAX_OFFERS_PER_PARENT, PrimaryReplay}};
+    use {
+        super::*,
+        crate::checkpoint::{MAX_OFFERS_PER_PARENT, PrimaryReplay},
+    };
 
     #[test]
     fn control_roster_allows_zero_remote_peers() -> Result<()> {

@@ -1,19 +1,21 @@
 //! Compact Votor checkpoints and durable original-shred custody.
-use super::{Batch, PrimaryBlock, PrimaryReplay, VerifiedBatch, network};
-use agave_votor_messages::consensus_message::Block;
-use anyhow::{Context, Result, ensure};
-use solana_entry::block_component::BlockFinalizationCert;
-use solana_ledger::{blockstore::Blockstore, blockstore_meta::BlockLocation};
-use solana_runtime::validated_block_finalization::ValidatedBlockFinalizationCert;
-use std::{
-    fs::{self, File},
-    io::{Read, Write},
-    net::SocketAddr,
-    path::{Path, PathBuf},
-    sync::mpsc::{SyncSender, sync_channel},
-    thread,
+use {
+    super::{Batch, PrimaryBlock, PrimaryReplay, VerifiedBatch, network},
+    agave_votor_messages::consensus_message::Block,
+    anyhow::{Context, Result, ensure},
+    solana_entry::block_component::BlockFinalizationCert,
+    solana_ledger::{blockstore::Blockstore, blockstore_meta::BlockLocation},
+    solana_runtime::validated_block_finalization::ValidatedBlockFinalizationCert,
+    std::{
+        fs::{self, File},
+        io::{Read, Write},
+        net::SocketAddr,
+        path::{Path, PathBuf},
+        sync::mpsc::{SyncSender, sync_channel},
+        thread,
+    },
+    wincode::{SchemaRead, SchemaWrite},
 };
-use wincode::{SchemaRead, SchemaWrite};
 
 const MAGIC: &[u8] = b"AGVSEAL1";
 
@@ -103,7 +105,10 @@ impl Original {
             },
             data: PrimaryBlock {
                 slot: id.slot,
-                shreds: shreds.into_iter().map(|s| s.payload().as_ref().to_vec()).collect(),
+                shreds: shreds
+                    .into_iter()
+                    .map(|s| s.payload().as_ref().to_vec())
+                    .collect(),
             },
         })
     }
@@ -323,7 +328,15 @@ impl Custody {
                     }
                 }
             })?;
-        Ok(Self { dir, repair, updates, notify, arrivals, ledger, _paired: paired_listener })
+        Ok(Self {
+            dir,
+            repair,
+            updates,
+            notify,
+            arrivals,
+            ledger,
+            _paired: paired_listener,
+        })
     }
     fn open_original(&self, id: Block) -> Result<File> {
         File::open(path(&self.dir, id)).map_err(|err| {

@@ -439,9 +439,11 @@ pub fn execute(
     }
 
     let lan_propagation_reserve = match env::var("AGAVE_LAN_PROPAGATION_MS") {
-        Ok(value) => Some(Duration::from_millis(value.parse().map_err(|error| {
-            format!("invalid AGAVE_LAN_PROPAGATION_MS: {error}")
-        })?)),
+        Ok(value) => {
+            Some(Duration::from_millis(value.parse().map_err(|error| {
+                format!("invalid AGAVE_LAN_PROPAGATION_MS: {error}")
+            })?))
+        }
         Err(env::VarError::NotPresent) => None,
         Err(error) => return Err(error.into()),
     };

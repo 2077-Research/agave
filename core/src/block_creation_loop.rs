@@ -2147,7 +2147,10 @@ mod tests {
         let freezer = std::thread::spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(5);
             while bank.tick_height() < bank.max_tick_height() {
-                assert!(Instant::now() < deadline, "producer did not finish the slot");
+                assert!(
+                    Instant::now() < deadline,
+                    "producer did not finish the slot"
+                );
                 std::thread::yield_now();
             }
             bank.freeze();
@@ -2170,7 +2173,9 @@ mod tests {
         assert!(entry_receiver.try_iter().any(|(_, (message, _))| {
             matches!(
                 message,
-                RecorderMessage::Marker(VersionedBlockMarker::V1(BlockMarkerV1::CheckpointChunk(_)))
+                RecorderMessage::Marker(VersionedBlockMarker::V1(BlockMarkerV1::CheckpointChunk(
+                    _
+                )))
             )
         }));
     }

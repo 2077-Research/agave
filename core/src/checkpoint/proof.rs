@@ -326,7 +326,8 @@ impl PrimaryReplay {
     }
     pub(super) fn authority_bank(&self, parent: Block) -> Arc<Bank> {
         let forks = self.forks.read().unwrap();
-        forks.get(parent.slot)
+        forks
+            .get(parent.slot)
             .filter(|bank| bank.is_frozen() && bank.block_id() == Some(parent.block_id))
             .unwrap_or_else(|| forks.root_bank())
     }
@@ -344,11 +345,7 @@ impl PrimaryReplay {
     }
     pub fn refresh_authority(&self, parent: Block, certificate_slot: u64) -> Result<()> {
         let bank = self.bank();
-        if bank
-            .epoch_stakes_from_slot(certificate_slot)
-            .is_none()
-            && parent.slot > bank.slot()
-        {
+        if bank.epoch_stakes_from_slot(certificate_slot).is_none() && parent.slot > bank.slot() {
             let mut cursor = parent;
             let mut slots = Vec::new();
             while cursor.slot > bank.slot() {
@@ -522,8 +519,7 @@ impl solana_runtime::checkpoint::CheckpointPolicy for ProofReader {
 
 #[cfg(test)]
 mod epoch_tests {
-    use super::*;
-    use solana_signer::Signer;
+    use {super::*, solana_signer::Signer};
 
     #[test]
     fn source_leader_is_authenticated_in_the_blocks_epoch() {

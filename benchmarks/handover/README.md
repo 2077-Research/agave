@@ -40,6 +40,8 @@ These observations cover the warm loopback schedules above. Production timeout s
 
 The publication check ran the cleaned fixture once at each stall window and once with the trailing offer isolated to voter 4. All six checks passed. The one-recipient check verified the delivery restriction and recovery, while its leader schedule produced a shorter takeover. These checks are separate from the 25-trial timing result. [Publication check](results/review.json) · [Source release verification](results/verification.json)
 
+The source release record preserves the original build revisions and binary hashes. The published commit `28e17b866d` has the recorded Agave source tree, and the packaged harness files at `b4f6fb0e1c` match the recorded checksums. To rebuild that source and harness, check out `b4f6fb0e1c` and pass `--engine-rev 28e17b866d` to the bundle command below. The rebuilt binaries embed the published revision and therefore have different checksums. [Agave source commit](https://github.com/2077-Research/agave/commit/28e17b866d5e31fd8b91ad1b837fcc756110e243) · [Harness commit](https://github.com/2077-Research/agave/commit/b4f6fb0e1cf4fa6d974915170283255ead7c7ef5)
+
 ## Reproduce
 
 From the root of this Agave checkout, build a development bundle. Use a Linux workstation with Agave’s build dependencies, its pinned Rust toolchain, and Python 3.11 or later with `base58` and `PyNaCl`. The normal bundle leaves the development hooks disabled. The driver runs serially because the fixtures use fixed loopback ports.

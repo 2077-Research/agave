@@ -312,10 +312,21 @@ pub fn new_cluster_nodes<T: 'static>(
 }
 
 /// A separate Turbine group for streaming the original leader's shreds across committees.
-pub fn stream_tree<T: 'static>(local: Pubkey, members: &[(Pubkey, u64, SocketAddr)]) -> ClusterNodes<T> {
-    let mut nodes = members.iter().map(|&(pubkey, stake, addr)| Node {
-        node: NodeId::ContactInfo(ContactInfo { pubkey, wallclock: 0, tvu_udp: Some(addr) }), stake,
-    }).collect();
+pub fn stream_tree<T: 'static>(
+    local: Pubkey,
+    members: &[(Pubkey, u64, SocketAddr)],
+) -> ClusterNodes<T> {
+    let mut nodes = members
+        .iter()
+        .map(|&(pubkey, stake, addr)| Node {
+            node: NodeId::ContactInfo(ContactInfo {
+                pubkey,
+                wallclock: 0,
+                tvu_udp: Some(addr),
+            }),
+            stake,
+        })
+        .collect();
     sort_and_dedup_nodes(&mut nodes);
     tree(local, nodes)
 }

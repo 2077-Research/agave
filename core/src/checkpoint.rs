@@ -6,12 +6,13 @@ pub mod pair;
 pub mod private_proof;
 pub mod progress;
 mod proof;
-mod replay;
 pub mod recovery;
+mod replay;
 pub use recovery::execute as execute_send;
 pub mod stream;
 pub use proof::{Batch, PrimaryBlock, PrimaryReplay, VerifiedBatch};
 use {
+    self::replay::Preparation,
     agave_votor_messages::consensus_message::Block,
     anyhow::{Context, Result, ensure},
     indexmap::IndexMap,
@@ -23,7 +24,6 @@ use {
     },
     solana_runtime::checkpoint::{CheckpointPolicy, RECOVERY_TRANSACTION_TTL},
     solana_signature::Signature,
-    self::replay::Preparation,
     std::{
         collections::{BTreeMap, BTreeSet},
         fmt,
@@ -373,9 +373,9 @@ impl Replica {
         batches: &mut BTreeMap<Block, CheckpointBatch>,
     ) -> Checkpoint {
         let Some(cadence) = &self.cadence else {
-            return self.ready_offer(parent).map_or(Checkpoint::Waiting, |offer| {
-                Checkpoint::Ready(offer.bytes)
-            });
+            return self
+                .ready_offer(parent)
+                .map_or(Checkpoint::Waiting, |offer| Checkpoint::Ready(offer.bytes));
         };
         let Some(source) = &self.source else {
             return Checkpoint::Waiting;
@@ -431,7 +431,13 @@ impl Replica {
             if matches!(status, Preparation::Invalid) {
                 continue;
             }
-            batches.insert(parent, CheckpointBatch { count, bytes: bytes.clone() });
+            batches.insert(
+                parent,
+                CheckpointBatch {
+                    count,
+                    bytes: bytes.clone(),
+                },
+            );
             return if matches!(status, Preparation::Ready(..)) {
                 Checkpoint::Ready(bytes)
             } else {
@@ -718,7 +724,10 @@ impl Replica {
             }
             if let Some(custody) = &self.custody {
                 let replay = self.replay.lock().unwrap();
-                ensure!(saved.source_anchor == replay.anchor(), "different registered source genesis");
+                ensure!(
+                    saved.source_anchor == replay.anchor(),
+                    "different registered source genesis"
+                );
                 replay::restore_source(&replay, custody, saved.source)?;
             }
             let bank = saved.restore(
@@ -746,12 +755,14 @@ impl Replica {
             banks.clear();
             banks.insert(saved.application, bank);
         }
+        let mut history = self.history.lock().unwrap();
         if let Some(root) = native_root
             && root.slot >= self.start
         {
-            self.apply_finalized(root, &mut self.history.lock().unwrap())?;
+            self.apply_finalized(root, &mut history)
+        } else {
+            self.observe_root(&history)
         }
-        self.observe_root(&self.history.lock().unwrap())
     }
 
     fn observe_root(&self, history: &History) -> Result<()> {
@@ -775,7 +786,7 @@ impl Replica {
 
     fn apply_finalized(&self, block: Block, history: &mut History) -> Result<()> {
         if history.root.is_some_and(|root| block.slot < root.slot) {
-            return Ok(());
+            return self.observe_root(history);
         }
         let mut cursor = block;
         let mut path = Vec::new();
@@ -796,6 +807,9 @@ impl Replica {
             history.root.is_none_or(|root| root == cursor),
             "WAN ancestry misses finalized root"
         );
+        if path.is_empty() {
+            return self.observe_root(history);
+        }
         for id in path.into_iter().rev() {
             self.admit_locked(id, history)?;
             let state = history.blocks[&id];
@@ -839,8 +853,11 @@ impl Replica {
             if checkpoint {
                 stream::trace_pair("checkpoint-applied", state.head, id);
             }
+            // A later finalized carrier may still be waiting for source replay.
+            // Start observing each durable hard head as it is applied.
+            self.observe_root(history)?;
         }
-        self.observe_root(history)
+        Ok(())
     }
     fn prune(&self, root: Block, history: &mut History) {
         let state = history.blocks[&root];
@@ -1247,7 +1264,10 @@ mod tests {
             replica.submit_recovery_transaction(first.clone()).unwrap(),
             signature
         );
-        assert_eq!(replica.sends.lock().unwrap()[&signature].received, refreshed);
+        assert_eq!(
+            replica.sends.lock().unwrap()[&signature].received,
+            refreshed
+        );
         let conflict = solana_system_transaction::transfer(
             &genesis.mint_keypair,
             &recipient,

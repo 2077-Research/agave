@@ -109,7 +109,8 @@ impl TransactionInfo {
     }
 
     fn recovery_expired(&self, now: Instant) -> bool {
-        self.recovery_deadline.is_some_and(|deadline| now >= deadline)
+        self.recovery_deadline
+            .is_some_and(|deadline| now >= deadline)
     }
 
     fn get_max_retries(
@@ -425,16 +426,15 @@ impl SendTransactionService {
                 stats.expired_transactions.fetch_add(1, Ordering::Relaxed);
                 return false;
             }
-            let (working_bank, root_bank) =
-                if transaction_info.recovery_deadline.is_some() {
-                    let Some((_, bank)) = &recovery_bank else {
-                        return true;
-                    };
-                    // Recovery exposes only the application state committed by a WAN root.
-                    (bank.as_ref(), bank.as_ref())
-                } else {
-                    (working_bank, root_bank)
+            let (working_bank, root_bank) = if transaction_info.recovery_deadline.is_some() {
+                let Some((_, bank)) = &recovery_bank else {
+                    return true;
                 };
+                // Recovery exposes only the application state committed by a WAN root.
+                (bank.as_ref(), bank.as_ref())
+            } else {
+                (working_bank, root_bank)
+            };
             if transaction_info.durable_nonce_info.is_some() {
                 stats.nonced_transactions.fetch_add(1, Ordering::Relaxed);
             }
@@ -613,12 +613,24 @@ mod test {
         let deadline = recovery.recovery_deadline.unwrap();
         let before = deadline - Duration::from_millis(1);
         let mut transactions = HashMap::from([(signature, recovery)]);
-        assert!(contains_live_submission(&mut transactions, signature, before));
-        assert!(!contains_live_submission(&mut transactions, signature, deadline));
+        assert!(contains_live_submission(
+            &mut transactions,
+            signature,
+            before
+        ));
+        assert!(!contains_live_submission(
+            &mut transactions,
+            signature,
+            deadline
+        ));
         assert!(transactions.is_empty());
 
         transactions.insert(signature, transaction());
-        assert!(contains_live_submission(&mut transactions, signature, deadline));
+        assert!(contains_live_submission(
+            &mut transactions,
+            signature,
+            deadline
+        ));
     }
 
     #[tokio::test(flavor = "multi_thread")]

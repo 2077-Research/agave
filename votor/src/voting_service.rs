@@ -409,7 +409,11 @@ impl VotingServiceContext {
             return false;
         }
         let slot = vote.vote.slot();
-        let kind = if vote.vote.is_finalize() { "final" } else { "notar" };
+        let kind = if vote.vote.is_finalize() {
+            "final"
+        } else {
+            "notar"
+        };
         let signature = SignatureCompressed::try_from(&vote.signature).expect("native signature");
         let path = dir.join(format!("{slot}-{}-{kind}.vote", vote.rank));
         let record = wincode::serialize(&VoteShare {

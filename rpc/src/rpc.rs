@@ -1012,7 +1012,10 @@ impl JsonRpcRequestProcessor {
             min_context_slot: None,
         })?;
         let status = bank.get_signature_status(signature);
-        Ok(response_at(slot, status.is_some_and(|status| status.is_ok())))
+        Ok(response_at(
+            slot,
+            status.is_some_and(|status| status.is_ok()),
+        ))
     }
 
     fn get_block_commitment(&self, block: Slot) -> RpcBlockCommitment<BlockCommitmentArray> {
@@ -3456,7 +3459,8 @@ pub mod rpc_full {
                 min_context_slot,
             })?;
 
-            let transaction = resolve_transaction_view(sanitized_transaction_view, &preflight_bank)?;
+            let transaction =
+                resolve_transaction_view(sanitized_transaction_view, &preflight_bank)?;
             let blockhash = *transaction.recent_blockhash();
             let message_hash = *transaction.message_hash();
             let signature = *transaction.signature();
@@ -7421,10 +7425,7 @@ pub mod tests {
                 Some(json!([recipient.to_string(), {"minContextSlot": slot}])),
             );
             let response = serde_json::to_value(rpc.handle_request_sync(request)).unwrap();
-            assert_eq!(
-                response["result"]["context"]["slot"],
-                json!(slot)
-            );
+            assert_eq!(response["result"]["context"]["slot"], json!(slot));
             let value = &response["result"]["value"];
             let balance = if method == "getBalance" {
                 value

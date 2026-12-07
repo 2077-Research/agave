@@ -1,30 +1,32 @@
 //! Execute streamed blocks on unrooted native banks. WAN finality selects the
 //! chain to persist in the source ledger.
-use super::{
-    PrimaryReplay, Replica,
-    recovery::ApplicationBank,
-    stream::{self, Custody, Seal},
-};
-use agave_votor_messages::consensus_message::Block;
-use anyhow::{Context, Result, ensure};
-use crossbeam_channel::{Receiver, Sender};
-use solana_hash::Hash;
-use solana_ledger::{
-    blockstore::Blockstore,
-    blockstore_meta::BlockLocation,
-    blockstore_processor::{
-        ConfirmationProgress, ReplayVerificationWorkerPool, process_single_slot,
-        replay_start_index, set_alpenglow_ticks,
+use {
+    super::{
+        PrimaryReplay, Replica,
+        recovery::ApplicationBank,
+        stream::{self, Custody, Seal},
     },
-};
-use solana_runtime::bank::Bank;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    io,
-    path::Path,
-    sync::{Arc, Mutex, Weak},
-    thread,
-    time::{Duration, Instant},
+    agave_votor_messages::consensus_message::Block,
+    anyhow::{Context, Result, ensure},
+    crossbeam_channel::{Receiver, Sender},
+    solana_hash::Hash,
+    solana_ledger::{
+        blockstore::Blockstore,
+        blockstore_meta::BlockLocation,
+        blockstore_processor::{
+            ConfirmationProgress, ReplayVerificationWorkerPool, process_single_slot,
+            replay_start_index, set_alpenglow_ticks,
+        },
+    },
+    solana_runtime::bank::Bank,
+    std::{
+        collections::{BTreeMap, BTreeSet},
+        io,
+        path::Path,
+        sync::{Arc, Mutex, Weak},
+        thread,
+        time::{Duration, Instant},
+    },
 };
 
 type Key = (Block, Hash);
@@ -61,12 +63,7 @@ impl SourceReplay {
         )
     }
 
-    pub fn start(
-        &self,
-        dir: &Path,
-        replica: &Arc<Replica>,
-        requests: Receiver<()>,
-    ) -> Result<()> {
+    pub fn start(&self, dir: &Path, replica: &Arc<Replica>, requests: Receiver<()>) -> Result<()> {
         let temp = tempfile::Builder::new()
             .prefix("unrooted-")
             .tempdir_in(dir)?;
@@ -721,23 +718,36 @@ mod tests {
 
     #[test]
     fn neutral_child_finalizes_after_parent_replay_without_another_root() -> Result<()> {
-        use super::super::{Record, progress::Progress, read_record, tests::wan_record};
-        use solana_runtime::checkpoint::CheckpointPolicy;
+        use {
+            super::super::{
+                Record, control, key, progress::Progress, read_record, tests::wan_record,
+            },
+            solana_runtime::checkpoint::CheckpointPolicy,
+        };
 
         let dir = tempfile::tempdir()?;
-        let replica = Arc::new(adaptive_replica(dir.path(), 4)?);
+        let mut replica = adaptive_replica(dir.path(), 4)?;
+        let control_dir = dir.path().join("control");
+        control::setup(&control_dir, &[1])?;
+        replica.control = Some(control::Voter::open(
+            &control_dir,
+            0,
+            Duration::from_secs(10),
+        )?);
+        let replica = Arc::new(replica);
         let source_parent = replica.replay.lock().unwrap().anchor();
         let source_tip = Block::new_unique(source_parent.slot + 1);
         let native_parent = Block {
             slot: replica.start - 1,
             ..Block::default()
         };
+        let neutral = wan_record(&replica.wan, native_parent, replica.propose(native_parent));
         let batch = vec![1, 2, 3];
         let parent = wan_record(
             &replica.wan,
-            native_parent,
+            neutral,
             wincode::serialize(&Record {
-                parent: native_parent,
+                parent: neutral,
                 batch: Some(batch.clone()),
             })?,
         );
@@ -751,12 +761,25 @@ mod tests {
         replica.finalized(child);
         replica.finalized(parent);
         assert_eq!(replica.history.lock().unwrap().pending_root, Some(child));
-        assert!(Progress::load(&replica.dir)?.is_none());
-
-        replica.source.as_ref().unwrap().states.lock().unwrap().insert(
-            (source_parent, solana_sha256_hasher::hash(&batch)),
-            State::Ready(source_tip, None),
+        assert_eq!(Progress::load(&replica.dir)?.unwrap().native, neutral);
+        let voter = replica.control.as_ref().unwrap();
+        assert!(
+            voter
+                .committed(neutral.slot, key(source_tip), false)
+                .is_err()
         );
+
+        replica
+            .source
+            .as_ref()
+            .unwrap()
+            .states
+            .lock()
+            .unwrap()
+            .insert(
+                (source_parent, solana_sha256_hasher::hash(&batch)),
+                State::Ready(source_tip, None),
+            );
         retry_finalized(&Arc::downgrade(&replica));
         let saved = Progress::load(&replica.dir)?.context("no saved WAN root after replay")?;
         assert_eq!(saved.native, child);
@@ -784,10 +807,15 @@ mod tests {
             Instant::now() - Duration::from_secs(1);
 
         let select = || {
-            replica.checkpoint(anchor, &mut replica.history.lock().unwrap().checkpoint_batches)
+            replica.checkpoint(
+                anchor,
+                &mut replica.history.lock().unwrap().checkpoint_batches,
+            )
         };
         assert!(matches!(select(), Checkpoint::Waiting));
-        let chosen = replica.history.lock().unwrap().checkpoint_batches[&anchor].bytes.clone();
+        let chosen = replica.history.lock().unwrap().checkpoint_batches[&anchor]
+            .bytes
+            .clone();
         let seal = Seal::decode(&chosen)?.unwrap();
         assert_eq!((seal.parent, seal.last, seal.count), (anchor, second, 2));
 
