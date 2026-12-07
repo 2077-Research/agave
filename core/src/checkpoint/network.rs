@@ -747,6 +747,16 @@ fn push_inner(peer: SocketAddr, dir: PathBuf, mut head: Block, wake: Option<Arc<
     });
 }
 
+fn control_peers(roster: &str) -> Result<Vec<SocketAddr>> {
+    if roster.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(roster
+        .split(',')
+        .map(str::parse)
+        .collect::<Result<_, _>>()?)
+}
+
 pub fn configured_replica() -> Option<std::sync::Arc<crate::validator::CheckpointFactory>> {
     use std::env;
     let genesis = PathBuf::from(env::var_os("AGAVE_CHECKPOINT_GENESIS")?);
@@ -837,6 +847,7 @@ pub fn configured_replica() -> Option<std::sync::Arc<crate::validator::Checkpoin
             reply_to_offer(s, tip, decision)
         })?;
         if replica.control.is_some() {
+            let peers = control_peers(&env::var("AGAVE_CONTROL_PEERS")?)?;
             let receiver = replica.clone();
             serve(env::var("AGAVE_CONTROL_LISTEN")?.parse()?, move |s| {
                 let mut op = [0];
@@ -869,11 +880,7 @@ pub fn configured_replica() -> Option<std::sync::Arc<crate::validator::Checkpoin
                 s.write_all(&[1])?;
                 Ok(())
             })?;
-            for peer in env::var("AGAVE_CONTROL_PEERS")?
-                .split(',')
-                .map(str::parse)
-                .collect::<Result<Vec<SocketAddr>, _>>()?
-            {
+            for peer in peers {
                 let voter = replica.clone();
                 thread::spawn(move || {
                     let mut sent = Vec::new();
@@ -908,6 +915,17 @@ pub fn configured_replica() -> Option<std::sync::Arc<crate::validator::Checkpoin
 #[cfg(test)]
 mod offer_tests {
     use {super::*, crate::checkpoint::{MAX_OFFERS_PER_PARENT, PrimaryReplay}};
+
+    #[test]
+    fn control_roster_allows_zero_remote_peers() -> Result<()> {
+        assert!(control_peers("")?.is_empty());
+        assert_eq!(
+            control_peers("127.0.0.1:8000")?,
+            ["127.0.0.1:8000".parse::<SocketAddr>()?]
+        );
+        assert!(control_peers("127.0.0.1:8000,").is_err());
+        Ok(())
+    }
 
     #[test]
     fn full_offer_cache_keeps_the_sender_on_the_same_checkpoint() -> Result<()> {

@@ -156,6 +156,7 @@ pub struct BlockCreationLoopConfig {
     pub highest_finalized: Arc<RwLock<Option<ValidatedBlockFinalizationCert>>>,
     /// Overrides the user agent written into the footer of each block we produce.
     pub block_user_agent_override: Arc<RwLock<Option<Vec<u8>>>>,
+    pub propagation_reserve: Option<Duration>,
 
     pub record_receiver: RecordReceiver,
     pub optimistic_parent_receiver: Receiver<LeaderWindowInfo>,
@@ -175,6 +176,7 @@ struct LeaderContext {
     highest_parent_ready: Arc<RwLock<(Slot, Block)>>,
     highest_finalized: Arc<RwLock<Option<ValidatedBlockFinalizationCert>>>,
     block_user_agent_override: Arc<RwLock<Option<Vec<u8>>>>,
+    propagation_reserve: Option<Duration>,
 
     blockstore: Arc<Blockstore>,
     record_receiver: RecordReceiver,
@@ -276,6 +278,7 @@ fn start_loop(config: BlockCreationLoopConfig, reward_certs_requestor: CertsRequ
         optimistic_parent_receiver,
         highest_finalized,
         block_user_agent_override,
+        propagation_reserve,
         banking_stage_sender,
         sharable_banks,
         alpenglow_slot_clock,
@@ -313,6 +316,7 @@ fn start_loop(config: BlockCreationLoopConfig, reward_certs_requestor: CertsRequ
         metrics: LoopMetrics::default(),
         highest_finalized,
         block_user_agent_override,
+        propagation_reserve,
     };
 
     reset_poh_recorder(&ctx.bank_forks.read().unwrap().working_bank(), &ctx);
@@ -470,6 +474,18 @@ fn block_timeout(bank: &Bank, slot: Slot) -> Duration {
         .saturating_mul((leader_slot_index(slot) as u32).saturating_add(1))
         .saturating_sub(TIME_TO_COMPLETE_BLOCK_BROADCAST)
         .saturating_sub(BLOCK_PRODUCTION_BUFFER)
+}
+
+impl LeaderContext {
+    fn block_timeout(&self, bank: &Bank, slot: Slot) -> Duration {
+        let Some(reserve) = self.propagation_reserve else {
+            return block_timeout(bank, slot);
+        };
+        Duration::from_nanos_u128(bank.ns_per_slot_at_slot(slot))
+            .saturating_mul((leader_slot_index(slot) as u32).saturating_add(1))
+            .saturating_sub(TIME_TO_COMPLETE_BLOCK_BROADCAST)
+            .saturating_sub(reserve)
+    }
 }
 
 /// Select the freshest leader-window notification within one source.
@@ -685,7 +701,7 @@ fn produce_slot(
     block_timer: &mut Instant,
     working_bank: Arc<Bank>,
 ) -> Result<(), StartLeaderError> {
-    let timeout = block_timeout(&working_bank, slot);
+    let timeout = ctx.block_timeout(&working_bank, slot);
     trace!(
         "{}: waiting for leader bank {slot} to finish, remaining time: {}ms",
         ctx.my_pubkey,
@@ -819,34 +835,42 @@ fn record_and_complete_block(
             block_time_left
         };
 
-        // ParentReady must resolve the actual native parent first. A ready
-        // checkpoint can complete this bank early within its scheduled slot.
+        // The active window opens slots in sequence, validates their leader,
+        // and waits for replay of the preceding block. A ready checkpoint can
+        // close the next bank as soon as its exact native parent is known.
         if let Some(policy) = &checkpoint_policy
             && optimistic_parent.is_none()
             && let Some(bank) = ctx.poh_recorder.read().unwrap().bank()
             && let Some(block_id) = bank.parent_block_id()
         {
-            let slot_start = Duration::from_nanos_u128(bank.ns_per_slot_at_slot(bank_slot))
-                .saturating_mul(leader_slot_index(bank_slot) as u32);
-            let until_slot_start = time_left(*block_timer, slot_start);
             let parent = Block {
                 slot: bank.parent_slot(),
                 block_id,
             };
-            if !until_slot_start.is_zero() {
-                select_timeout = select_timeout.min(until_slot_start);
-            } else if let Some(delay) = policy.checkpoint_delay(parent) {
+            if let Some(delay) = policy.checkpoint_delay(parent) {
                 if delay.is_zero() {
                     let remaining = time_left(*block_timer, block_timeout);
                     if !remaining.is_zero() && crate::checkpoint::stream::trace_enabled() {
-                        let deadline =
-                            SystemTime::now().duration_since(UNIX_EPOCH).unwrap() + remaining;
+                        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+                        let deadline = now + remaining;
                         eprintln!(
                             "WAN_EARLY_CLOSE {bank_slot} {} {} {}",
                             parent.slot,
                             parent.block_id,
                             deadline.as_nanos()
                         );
+                        let slot_start =
+                            Duration::from_nanos_u128(bank.ns_per_slot_at_slot(bank_slot))
+                                .saturating_mul(leader_slot_index(bank_slot) as u32);
+                        let lead = time_left(*block_timer, slot_start);
+                        if !lead.is_zero() {
+                            eprintln!(
+                                "WAN_BEFORE_SLOT {bank_slot} {} {} {}",
+                                parent.slot,
+                                parent.block_id,
+                                (now + lead).as_nanos()
+                            );
+                        }
                     }
                     break false;
                 }
@@ -1275,7 +1299,7 @@ fn start_leader_wait_for_parent_replay(
         ctx.my_pubkey
     );
     let my_pubkey = ctx.my_pubkey;
-    let timeout = block_timeout(&ctx.bank_forks.read().unwrap().root_bank(), slot);
+    let timeout = ctx.block_timeout(&ctx.bank_forks.read().unwrap().root_bank(), slot);
     let end_slot = last_of_consecutive_leader_slots(slot);
 
     let mut slot_delay_measure = Measure::start("slot_delay");
@@ -1681,6 +1705,7 @@ mod tests {
                 banking_stage_sender,
                 metrics: LoopMetrics::default(),
                 block_user_agent_override: Arc::default(),
+                propagation_reserve: None,
             };
 
             Self {
@@ -2069,6 +2094,85 @@ mod tests {
         assert!(ctx.bank_forks.read().unwrap().get(1).is_none());
         assert!(ctx.record_receiver.is_shutdown());
         assert!(ctx.record_receiver.is_safe_to_restart());
+    }
+
+    #[test]
+    fn ready_checkpoint_closes_consecutive_slot_before_start() {
+        use {
+            solana_entry::block_component::BlockMarkerV1,
+            solana_runtime::checkpoint::CheckpointPolicy,
+        };
+
+        #[derive(Debug)]
+        struct ReadyCheckpoint(Block);
+
+        impl CheckpointPolicy for ReadyCheckpoint {
+            fn activation_slot(&self) -> u64 {
+                1
+            }
+            fn propose(&self, parent: Block) -> Vec<u8> {
+                assert_eq!(parent, self.0);
+                vec![42]
+            }
+            fn protect(&self, _: Block) -> bool {
+                true
+            }
+            fn finalized(&self, _: Block) {}
+            fn checkpoint_delay(&self, parent: Block) -> Option<Duration> {
+                (parent == self.0).then_some(Duration::ZERO)
+            }
+        }
+
+        let leader = Pubkey::new_unique();
+        let TestFixture {
+            mut ctx,
+            root_bank,
+            entry_receiver,
+            ..
+        } = TestFixture::new(leader, leader, Some(BlockId::new_unique()), (4, 7));
+        let parent = Block::new_unique(4);
+        root_bank
+            .rc
+            .checkpoints
+            .set(Arc::new(ReadyCheckpoint(parent)))
+            .unwrap();
+        let parent_bank = Bank::new_from_parent(root_bank, SlotLeader::new_unique(), parent.slot);
+        parent_bank.set_block_id(Some(parent.block_id));
+        parent_bank.freeze();
+        let parent_bank = ctx.bank_forks_controller.insert_bank(parent_bank).unwrap();
+        let slot = parent.slot + 1;
+        create_and_insert_leader_bank(slot, parent_bank.clone_without_scheduler(), 0, &mut ctx)
+            .unwrap();
+        let bank = ctx.poh_recorder.read().unwrap().bank().unwrap();
+        let freezer = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while bank.tick_height() < bank.max_tick_height() {
+                assert!(Instant::now() < deadline, "producer did not finish the slot");
+                std::thread::yield_now();
+            }
+            bank.freeze();
+        });
+
+        let mut timer = Instant::now() + Duration::from_secs(2);
+        let slot_start = Duration::from_nanos_u128(parent_bank.ns_per_slot_at_slot(slot));
+        record_and_complete_block(
+            &mut ctx,
+            &mut SlotMetrics::new(slot, false),
+            slot,
+            None,
+            None,
+            &mut timer,
+            2 * slot_start,
+        )
+        .unwrap();
+        freezer.join().unwrap();
+        assert!(timer.elapsed() < slot_start);
+        assert!(entry_receiver.try_iter().any(|(_, (message, _))| {
+            matches!(
+                message,
+                RecorderMessage::Marker(VersionedBlockMarker::V1(BlockMarkerV1::CheckpointChunk(_)))
+            )
+        }));
     }
 
     #[test]

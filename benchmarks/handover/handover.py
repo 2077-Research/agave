@@ -8,7 +8,7 @@ import sys
 
 import base58
 
-from cluster import HERE, PROOF, TOOLS
+from cluster import HERE, PROOF, TOOLS, add_profile_options, resolve_profile
 from turbine_smoke import events
 
 
@@ -99,22 +99,22 @@ def summarize(run, offer_voter=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--stall-ms", type=int, nargs="+", default=[12000, 8000, 4000, 2000, 1000])
+    add_profile_options(parser, sweep=True)
     parser.add_argument("--trials", type=int, default=5)
     parser.add_argument("--uncoordinated", action="store_true")
     parser.add_argument("--race-seal", action="store_true")
     parser.add_argument("--offer-voter", type=int, choices=range(5))
-    parser.add_argument("--repair-offers", action="store_true")
     parser.add_argument("--require-early-proposal", action="store_true")
-    parser.add_argument("--transport", choices=("turbine", "paired"), default="turbine")
-    parser.add_argument("--pair-protocol", choices=("quic", "tcp"), default="quic")
+    parser.add_argument("--require-before-slot", action="store_true")
     parser.add_argument("--drop-pair", type=int)
     parser.add_argument("--site-bps", type=int, default=0)
-    parser.add_argument("--publish-events", action="store_true")
-    parser.add_argument("--checkpoint-age-ms", type=int, default=0)
-    parser.add_argument("--batch", type=int, default=4)
     parser.add_argument("--seed", type=int, help="pin development validator identities and the local leader schedule")
     args = parser.parse_args()
+    resolve_profile(args, sweep=True)
+    if args.demo == "automatic":
+        args.uncoordinated = True
+    if args.demo == "coordinated" and args.uncoordinated:
+        parser.error("the coordinated demo arms the stall timer at the cut")
     if args.trials < 1 or any(value < 1 for value in args.stall_ms) or len(set(args.stall_ms)) != len(args.stall_ms):
         parser.error("use positive trials and distinct positive stall windows")
     if args.race_seal and not args.uncoordinated:
@@ -147,19 +147,22 @@ def main():
                 cmd.append("--race-seal")
             if args.offer_voter is not None:
                 cmd.extend(["--offer-voter", str(args.offer_voter)])
-            if args.repair_offers:
-                cmd.append("--repair-offers")
+            if args.demo:
+                cmd.extend(["--demo", args.demo])
+            cmd.append("--repair-offers" if args.repair_offers else "--no-repair-offers")
             if args.require_early_proposal:
                 cmd.append("--require-early-proposal")
+            if args.require_before_slot:
+                cmd.append("--require-before-slot")
             cmd.extend(["--transport", args.transport, "--site-bps", str(args.site_bps)])
             if args.transport == "paired":
                 cmd.extend(["--pair-protocol", args.pair_protocol])
             if args.drop_pair is not None:
                 cmd.extend(["--drop-pair", str(args.drop_pair)])
-            if args.publish_events:
-                cmd.append("--publish-events")
-            if args.checkpoint_age_ms:
-                cmd.extend(["--checkpoint-age-ms", str(args.checkpoint_age_ms)])
+            cmd.append("--publish-events" if args.publish_events else "--no-publish-events")
+            cmd.extend(["--checkpoint-age-ms", str(args.checkpoint_age_ms)])
+            if args.lan_propagation_ms is not None:
+                cmd.extend(["--lan-propagation-ms", str(args.lan_propagation_ms)])
             if args.seed is not None:
                 cmd.extend(["--seed", str(args.seed)])
             with run.with_suffix(".log").open("x") as log:

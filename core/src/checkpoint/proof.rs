@@ -432,7 +432,7 @@ impl PrimaryReplay {
         )
     }
 
-    pub(super) fn stage(&self, block: Block, shreds: &[Shred]) -> Result<()> {
+    pub fn stage(&self, block: Block, shreds: &[Shred]) -> Result<()> {
         if self
             .store
             .get_double_merkle_root(block.slot, BlockLocation::Original)?
@@ -447,6 +447,10 @@ impl PrimaryReplay {
             "wrong stored block"
         );
         Ok(())
+    }
+
+    pub fn cached_original(&self, block: Block) -> Result<super::stream::Original> {
+        super::stream::Original::from_store(&self.store, block)
     }
     pub fn apply(&self, parent: Block, batch: Batch) -> Result<Block> {
         let verified = batch.verify(parent, &self.bank(), self.version)?;

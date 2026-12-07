@@ -51,50 +51,66 @@ def report(path, window_seconds=None, *, verify=False):
     hard = "hard" if collision else "native"
     blocks, timings, completions, landed = {}, {}, {}, {}
     first_order = {}
+    independent_replay = params.get("independent_replay", False)
+
+    def receipts_for(stage):
+        traces = [(stage, False)]
+        if independent_replay and stage == hard:
+            traces.append((stage + "-replay", True))
+        for trace, replay in traces:
+            file = path / f"{trace}.tsv"
+            with read_trace(file if file.exists() else file.with_suffix(".tsv.gz")) as rows:
+                for row in rows:
+                    when, event, *fields = row.split()
+                    if event == "LOCALLY_VERIFIED":
+                        if fields[3] != "ok":
+                            continue
+                        event, fields = "EXEC", fields[:3]
+                    elif event in ("SOFT_FINALIZED", "HARD_FINALIZED"):
+                        event = "ORDER"
+                    if not replay or event == "EXEC":
+                        yield int(when), event, fields
+
     for stage in (("primary", hard) if collision else (hard,)):
         block_rows, seen = {}, {"ORDER":set(), "EXEC":set()}
         samples = {"ORDER":[], "EXEC":[]}
         completed = Counter()
         block_load = Counter()
-        trace=path/f"{stage}.tsv"
-        with read_trace(trace if trace.exists() else trace.with_suffix(".tsv.gz")) as rows:
-            for row in rows:
-                when, event, *fields = row.split()
-                when = int(when)
-                if when > end:
+        for when, event, fields in receipts_for(stage):
+            if when > end:
+                continue
+            if event == "BLOCK":
+                tag, slot, digest, shreds, limit = fields
+                if tag != stage or int(limit) <= 0:
+                    raise ValueError("invalid source block record")
+                key = (int(slot),digest)
+                block_rows.setdefault(key, (when, int(shreds), int(limit)))
+            elif event in seen:
+                tag, slot, sig = fields
+                if tag != stage:
+                    raise ValueError("invalid receipt stage")
+                if sig not in sends or sig in seen[event]:
                     continue
-                if event == "BLOCK":
-                    tag, slot, digest, shreds, limit = fields
-                    if tag != stage or int(limit) <= 0:
-                        raise ValueError("invalid source block record")
-                    key = (int(slot),digest)
-                    block_rows.setdefault(key, (when, int(shreds), int(limit)))
-                elif event in seen:
-                    tag, slot, sig = fields
-                    if tag != stage:
-                        raise ValueError("invalid receipt stage")
-                    if sig not in sends or sig in seen[event]:
-                        continue
-                    seen[event].add(sig)
-                    sent = sends[sig]
-                    if when < sent:
-                        raise ValueError("proof predates client submission")
-                    if start <= when < stop:
-                        completed[event] += 1
-                        if event == "EXEC" and sent >= start:
-                            completed["cohort_exec"] += 1
-                            if windows and stage == "primary":
-                                windows[(when-start)//width]["primary_cohort_executed"] += 1
-                        if windows and stage == hard and event == "EXEC":
-                            bucket = windows[(when-start)//width]
-                            bucket["hard_executed"] += 1
-                            bucket["hard_from_warmup"] += sent < start
-                    if start <= sent < stop:
-                        samples[event].append((when-sent)/1e6)
-                        if params.get("receipt_profile") and event == "ORDER" and stage in ("primary", "native"):
-                            first_order[sig] = when
-                    if event == "EXEC":
-                        block_load[int(slot)] += 1
+                seen[event].add(sig)
+                sent = sends[sig]
+                if when < sent:
+                    raise ValueError("proof predates client submission")
+                if start <= when < stop:
+                    completed[event] += 1
+                    if event == "EXEC" and sent >= start:
+                        completed["cohort_exec"] += 1
+                        if windows and stage == "primary":
+                            windows[(when-start)//width]["primary_cohort_executed"] += 1
+                    if windows and stage == hard and event == "EXEC":
+                        bucket = windows[(when-start)//width]
+                        bucket["hard_executed"] += 1
+                        bucket["hard_from_warmup"] += sent < start
+                if start <= sent < stop:
+                    samples[event].append((when-sent)/1e6)
+                    if params.get("receipt_profile") and event == "ORDER" and stage in ("primary", "native"):
+                        first_order[sig] = when
+                if event == "EXEC":
+                    block_load[int(slot)] += 1
         blocks[stage] = block_rows
         landed[stage] = seen["EXEC"]
         timings[stage] = {event:distribution(values) for event, values in samples.items()}
@@ -119,7 +135,7 @@ def report(path, window_seconds=None, *, verify=False):
         with read_trace(file if file.exists() else file.with_suffix(".tsv.gz")) as rows:
             for row in rows:
                 fields = row.split()
-                if len(fields)!=5 or fields[1:3]!=["RECEIPT","receipt"]:
+                if len(fields) != 5 or fields[1] not in ("RECEIPT", "SOFT_FINALIZED") or fields[2] != "receipt":
                     continue
                 when,sig = int(fields[0]),fields[4]
                 sent = sends.get(sig)
@@ -148,11 +164,18 @@ def report(path, window_seconds=None, *, verify=False):
                 "native_order_p50_ms":receipts["p50"] if receipts and not collision else None,
                 "lan_execution_p50_ms":timings["primary"]["EXEC"]["p50"] if collision else None,
                 "hard_p50_ms":timings[hard]["EXEC"]["p50"]}
+    if independent_replay:
+        headline["local_verification_p50_ms"] = headline["hard_p50_ms"]
+        headline["hard_finality_p50_ms"] = timings[hard]["ORDER"]["p50"]
+        for stage, metrics in timings.items():
+            kind = "SOFT_FINALIZED" if stage == "primary" else "HARD_FINALIZED"
+            metrics[kind] = metrics.pop("ORDER")
+            metrics["LOCALLY_VERIFIED"] = metrics.pop("EXEC")
     result = {"headline":headline, "offered_tps":offered/seconds, "offered_in_window":offered,
               "submission_responses_for_window":dict(statuses), "rpc_ack_fraction":statuses["ack"]/offered if offered else None,
               "completions_in_window":completions, "verified_through_drain":len(landed[hard]),
               "verified_by_both_readers":len(landed[hard] & landed["primary"]) if collision else None,
-              "window_sends_without_hard_execution_by_drain":offered-timings[hard]["EXEC"]["n"],
+              "window_sends_without_hard_execution_by_drain":offered - timings[hard]["LOCALLY_VERIFIED" if independent_replay else "EXEC"]["n"],
               "offered_total":len(sends), "source_blocks":{"hard_through_drain":len(blocks[hard]),"client_observed_lag":points},
               "stages":timings,"client_verified_inclusion_ms":receipts, "certificate_reader_inclusion_ms":independent}
     outputs = {"summary.json": result}

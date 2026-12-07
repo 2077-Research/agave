@@ -39,3 +39,17 @@ The voter-4 trial is the first regression. All WAN replicas can have the source 
 ## 5. Profile carrier and recovery state costs
 
 Measure checkpoint readiness to native proposal and native decision before changing the WAN carrier. Profile recovery-bank construction independently of authority-proof verification. If either cost dominates, prototype a lighter native carrier or an isolated warm recovery bank keyed to the exact hard head. Keep persisted-vote-only recovery as a separate milestone with a fixture that can resume without the client aggregate or the original undelivered votes. [Native carrier](../../poh/src/poh_recorder.rs) · [Recovery bank](../../core/src/checkpoint/proof.rs)
+
+## Agave fixes and demo defaults
+
+- [x] Bound the saved recovery block reader to the largest supported payload and keep the existing encoding. Verified a saved payload of 4 MiB plus one byte and a 20 MiB payload through the shared reader.
+  - [ ] Finalize a recovery block above 4 MiB on a live cluster and reopen both the WAN validator and the proof client.
+- [x] Return recovery application balances, account data, and recent signature status through RPC after takeover. A loopback client submitted a transfer through JSON-RPC, confirmed it as finalized, and read the updated recipient account.
+- [x] Give startup a bounded wait for peer repair when a saved source block is missing. A restarted WAN voter repaired the exact saved original before its RPC came back up, and the loopback cluster subsequently verified takeover and recovery execution.
+- [x] Accept an empty control peer list for a single WAN voter. Verified startup, takeover, and execution of a new recovery transfer on loopback.
+- [x] Close a consecutive WAN slot in the active leader window when its exact parent and selected checkpoint are ready. Preserve native voting, checkpoint admission, cadence, and takeover priority. The early-slot loopback diagnostic matched a proposal before scheduled start to the finalized checkpoint.
+- [x] Report `SOFT_FINALIZED` for provisional LAN inclusion, `HARD_FINALIZED` for coverage of the exact transaction block by a verified WAN checkpoint, and `LOCALLY_VERIFIED` for independent execution. Reuse authenticated LAN inclusion, keep optional replay off the hard-finality path, and report the two timings separately. The load smoke exercised both readers, and both recovery clients reopened saved state in the automatic cutoff.
+- [x] Default the Collision demo to paired QUIC, completed-slot notifications, event-driven checkpoint publication, and offer repair. The automatic demo uses WAN peers and LAN archives, and the coordinated fixture uses WAN peers under its existing cutoff controls. Keep cross-tier Turbine available for comparisons.
+- [x] Expose `--lan-propagation-ms`, with 6 ms in the demo in addition to the 6 ms completion reserve. Use the stock 50 ms propagation reserve on WAN.
+- [x] Use adaptive checkpoints of up to four blocks with a 450 ms age threshold, adjustable via `--batch` and `--checkpoint-age-ms`.
+- [x] Use a 1 s stall timeout in the coordinated demo, armed at the cut, and a 12 s starting timeout in the automatic demo. Expose `--stall-ms` and record the effective settings and timer arming mode at launch.

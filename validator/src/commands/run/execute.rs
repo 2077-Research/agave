@@ -67,6 +67,7 @@ use {
         path::PathBuf,
         str::{self, FromStr},
         sync::{Arc, RwLock, atomic::AtomicBool},
+        time::Duration,
     },
 };
 
@@ -437,8 +438,16 @@ pub fn execute(
         );
     }
 
+    let lan_propagation_reserve = match env::var("AGAVE_LAN_PROPAGATION_MS") {
+        Ok(value) => Some(Duration::from_millis(value.parse().map_err(|error| {
+            format!("invalid AGAVE_LAN_PROPAGATION_MS: {error}")
+        })?)),
+        Err(env::VarError::NotPresent) => None,
+        Err(error) => return Err(error.into()),
+    };
     let mut validator_config = ValidatorConfig {
         checkpoints: solana_core::checkpoint::network::configured_replica(),
+        lan_propagation_reserve,
         log_config,
         require_vote_history: !matches.is_present("do_not_require_vote_history"),
         vote_history_storage,

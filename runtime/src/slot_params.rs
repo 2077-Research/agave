@@ -126,7 +126,7 @@ pub(crate) const LEGACY_SLOT_PARAMS: SlotParams = SlotParams {
     cost_tracker_limits: CostTrackerLimits::new(40_000_000, 100_000_000, 100_000_000),
     max_data_shreds_per_slot: 32_768,
     max_code_shreds_per_slot: 32_768,
-    max_entry_bytes_per_slot: 20 * 1024 * 1024,
+    max_entry_bytes_per_slot: DEFAULT_MAX_ENTRY_BYTES_PER_SLOT,
     partitioned_epoch_rewards_stake_account_stores_per_block: 4096,
     vat_to_burn_per_epoch: 1_600_000_000,
 };

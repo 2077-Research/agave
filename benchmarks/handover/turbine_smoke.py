@@ -115,8 +115,10 @@ def before_checkpoints(log, finalized=None, timeout=90):
 def confirm_stream(output, early):
     certified = sources(output/"client.log")
     receipts = [line.split() for line in (output/"client.log").read_text().splitlines()]
-    hard = {row[3] for row in receipts if row[:2] == ["EXEC","hard"]}
-    primary = {row[3] for row in receipts if row[:2] == ["EXEC","primary"]}
+    hard = {row[3] for row in receipts if row[:2] == ["EXEC","hard"] or
+            row[:2] == ["LOCALLY_VERIFIED", "hard"] and row[4] == "ok"}
+    primary = {row[3] for row in receipts if row[:2] == ["EXEC","primary"] or
+               row[:2] == ["LOCALLY_VERIFIED", "primary"] and row[4] == "ok"}
     covered = {(int(r[2]),r[3]) for r in receipts if r[:2] == ["BLOCK","hard"]}
     matched = sorted(covered.intersection(tuple(row) for row in early))
     if len(certified) != 4 or len(matched) != 3 or not primary.intersection(hard):

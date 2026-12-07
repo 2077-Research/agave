@@ -25,6 +25,32 @@ PROOF=TOOLS/"collision/checkpoint-host"
 OFFER_PORT = 1
 
 
+def add_profile_options(parser, *, demos=("coordinated", "automatic"), sweep=False):
+    parser.add_argument("--demo", choices=demos, help="apply the selected Collision demo defaults")
+    parser.add_argument("--batch", type=int, help="maximum source blocks per checkpoint")
+    parser.add_argument("--stall-ms", type=int, **({"nargs": "+"} if sweep else {}),
+                        help="stall timeout in milliseconds")
+    parser.add_argument("--lan-propagation-ms", type=int, help="LAN leader propagation reserve in milliseconds")
+    parser.add_argument("--transport", choices=("turbine", "paired"))
+    parser.add_argument("--pair-protocol", choices=("quic", "tcp"), default="quic")
+    parser.add_argument("--repair-offers", action=argparse.BooleanOptionalAction)
+    parser.add_argument("--publish-events", action=argparse.BooleanOptionalAction)
+    parser.add_argument("--checkpoint-age-ms", type=int, help="release a short checkpoint after this age")
+
+
+def resolve_profile(args, *, sweep=False):
+    demo = args.demo
+    stall = 1000 if demo == "coordinated" else 12000 if demo == "automatic" else 0
+    defaults = dict(batch=4 if demo or sweep else 0,
+                    stall_ms=([stall] if demo else [12000, 8000, 4000, 2000, 1000]) if sweep else stall,
+                    lan_propagation_ms=6 if demo else None,
+                    transport="paired" if demo else "turbine", repair_offers=bool(demo),
+                    publish_events=bool(demo), checkpoint_age_ms=450 if demo else 0)
+    for option, value in defaults.items():
+        if getattr(args, option) is None:
+            setattr(args, option, value)
+
+
 def address(peer,offset=0):
     host,p=peer.rsplit(":",1)
     return f"{host}:{int(p)+offset}"
@@ -46,6 +72,9 @@ def setup(args, *, limit_offers=False):
     # Pinned solana-clock 4.0.0 default for 300 ms slots. Development genesis
     # otherwise calibrates each tier separately on the roster preparation host.
     slot_ms = getattr(args, "slot_ms", 300)
+    reserve = getattr(args, "lan_propagation_ms", None)
+    if reserve is not None and (not args.batch or not 0 <= reserve < slot_ms - 6):
+        raise ValueError("LAN propagation reserve requires Collision and a positive block production budget")
     hashes_per_tick = "sleep" if slot_ms == 20 else (46_875 if load_accounts else None)
     if load_accounts<0: raise ValueError("--load-accounts must be nonnegative")
     if args.batch<0 or args.stall_ms<0 or (args.stall_ms and not args.batch): raise ValueError("invalid cadence or timeout")
@@ -110,10 +139,12 @@ def setup(args, *, limit_offers=False):
                         (node/"control/ballots").mkdir(parents=True)
                         shutil.copyfile(client/"committee",node/"control/committee")
                         shutil.move(work/"control"/f"voter-{i}.key",node/"control")
-                spec=dict(receipts=bool(load_accounts and tier=="primary" and i==0),role=tier,index=i,peer=peer,entrypoint=peers[tier][0],push=dests,batch=args.batch,
+                spec=dict(receipts=bool((load_accounts or args.batch) and tier=="primary" and i==0),role=tier,index=i,peer=peer,entrypoint=peers[tier][0],push=dests,batch=args.batch,
                           stall_ms=args.stall_ms,ballots=[address(p,7) for p in peers[tier] if p!=peer])
                 if checkpoint_age:
                     spec["checkpoint_age_ms"] = checkpoint_age
+                if tier == "primary" and reserve is not None:
+                    spec["lan_propagation_ms"] = reserve
                 if publish_events and tier == "primary":
                     spec["publish_events"] = True
                 if check_stream:
@@ -164,6 +195,17 @@ def setup(args, *, limit_offers=False):
                         spec["serve_offers"] = True
                 (node/"node.json").write_text(json.dumps(spec,indent=2))
     (client/"peers.json").write_text(json.dumps({t:peers[t] for t in tiers}))
+    demo = getattr(args, "demo", None)
+    if demo:
+        settings = dict(transport=args.transport, pair_protocol=pair_protocol if paired else None,
+                        completed_slot_events=paired, checkpoint_events=publish_events,
+                        offer_repair=args.repair_offers,
+                        lan_archive_repair=args.repair_offers and not limit_offers,
+                        lan_propagation_ms=reserve, wan_propagation_ms=50, completion_ms=6,
+                        batch=args.batch, checkpoint_age_ms=checkpoint_age, stall_ms=args.stall_ms,
+                        arm_stall=("disabled" if not args.stall_ms else "at_cut" if demo == "coordinated" else "automatic"))
+        (client/"demo.json").write_text(json.dumps(settings, indent=2) + "\n")
+        print("Collision demo " + json.dumps(settings), file=sys.stderr, flush=True)
     if load_accounts:
         (client/"workload.json").write_text(json.dumps(dict(batch=args.batch, weights=weights,
             native_wan=getattr(args,"native_wan",False), load_accounts=load_accounts, genesis_hashes_argument=hashes_per_tick,hashes_per_tick=None,slot_ms=slot_ms)))
@@ -180,6 +222,8 @@ def node(path):
           "--no-genesis-fetch","--no-snapshot-fetch","--no-snapshots","--no-os-network-limits-test","--no-port-check","--log","-"]
     if spec["index"]: args+=["--entrypoint",spec["entrypoint"]]
     env=dict(os.environ)
+    if not wan and "lan_propagation_ms" in spec:
+        env["AGAVE_LAN_PROPAGATION_MS"] = str(spec["lan_propagation_ms"])
     if spec.get("pair_protocol") == "quic":
         env["AGAVE_PAIR_QUIC_KEYPAIR"] = "identity.json"
     if spec.get("serve_offers"):
@@ -265,19 +309,23 @@ def node(path):
 
 
 async def watch_proofs(path,roster,stage,state,recover=False,blocks=False,peer_index=0,
-                       proof_peer=None,native_heads=False):
+                       proof_peer=None,native_heads=False,replay=False):
     if stage == "receipt":
         peer = roster["primary"][0]
         return await asyncio.create_subprocess_exec(PROOF,"watch-order",path/"primary",state,
                 address(peer,3),address(peer,9),stdout=asyncio.subprocess.PIPE)
     wan=stage=="hard"
     peer = roster["wan" if wan else "primary"][peer_index]
-    command=[PROOF,"watch",path/"primary",state,proof_peer or address(peer,8),stage]
+    command=[PROOF,"watch-replay" if replay else "watch",path/"primary",state,proof_peer or address(peer,8),stage]
     env=dict(os.environ)
     if wan:
         command.append(path/"wan")
         if recover:command.append(path)
         env["AGAVE_SOURCE_PEERS"]=",".join(address(p,9) for p in roster["wan"])
+        if not replay:
+            lan = roster["primary"][0]
+            env["AGAVE_CLIENT_LAN_CERT"] = address(lan, 3)
+            env["AGAVE_CLIENT_LAN_ORIGINAL"] = address(lan, 9)
     if blocks:env["AGAVE_BENCH_BLOCKS"]="1"
     if native_heads:env["AGAVE_TEST_NATIVE_HEADS"]="1"
     if wan and recover:
@@ -334,12 +382,14 @@ async def client(path,recover,restart=False,wait_after_takeover=False,show_block
     pending = None
     pending_hard = set()
     cut_requested = False
+    finality_reader = finality_task = None
+    finality_receipts = {}
     async def watch(stage, peer_index=0, proof_peer=None):
         suffix = "-private" if proof_peer else f"-{peer_index}" if peer_index else ""
         audit = recover and stage == "hard"
         p=await watch_proofs(path,roster,stage,path/("verify-"+stage+suffix),recover,
                              blocks=show_blocks or audit,peer_index=peer_index,
-                             proof_peer=proof_peer,native_heads=bool(private_votes))
+                             proof_peer=proof_peer,native_heads=bool(private_votes),replay=True)
         watchers.append(p)
         if audit:
             blocks[p] = {}
@@ -359,8 +409,6 @@ async def client(path,recover,restart=False,wait_after_takeover=False,show_block
             row=line.decode().strip().split()
             if not row:
                 continue
-            if prefix == "EXEC" and row[0] == "EXEC_ERROR" and row[3] == signature:
-                raise RuntimeError("recovery transaction failed: " + " ".join(row))
             if recover and row[0] == "TAKEOVER" and not cut_requested:
                 raise RuntimeError("WAN takeover occurred before the primary cut")
             if row[:1] in (["COMPACT"],["SOURCE"]) or (show_blocks and row[:1] == ["BLOCK"]):print(*row,flush=True)
@@ -376,16 +424,40 @@ async def client(path,recover,restart=False,wait_after_takeover=False,show_block
                 authority_times[p] = (int(row[1]), row[2], int(row[3]))
             if row[0] == "RECOVERY_READY":
                 recovery_times[p] = (int(row[1]), row[2], int(row[3]))
-            if p in blocks and row[:2] == ["ORDER", "hard"] and row[-1] == pending:
+            if p in blocks and row[:2] == ["HARD_FINALIZED", "hard"] and row[3] == pending:
                 pending_hard.add(p)
-            if row[0]==prefix and (signature is None or row[-1]==signature):return row
+            if row[0] == prefix and (signature is None or row[3] == signature):
+                if prefix == "LOCALLY_VERIFIED" and row[4] != "ok":
+                    raise RuntimeError("transaction failed: " + " ".join(row))
+                return row
         raise RuntimeError(f"proof verifier exited with {await p.wait()}")
-    async def receipt(p, signature):
-        order = await wait(p,"ORDER",signature)
-        execution = await wait(p,"EXEC",signature)
-        if order[2] != execution[2]:
-            raise RuntimeError(f"different order and execution slots for {signature}")
-        return order, execution
+    async def receipt(p, signature, *, provisional=False):
+        event = "SOFT_FINALIZED" if provisional else "HARD_FINALIZED"
+        finality = await wait(p, event, signature)
+        if provisional:
+            print(*finality, flush=True)
+        execution = await wait(p, "LOCALLY_VERIFIED", signature)
+        if finality[2] != execution[2]:
+            raise RuntimeError(f"different finality and execution slots for {signature}")
+        return finality, execution
+
+    async def publish_finality(p):
+        while line := await p.stdout.readline():
+            if line.startswith(b"HARD_FINALIZED "):
+                row = line.decode().split()
+                receipt = finality_receipts.setdefault(row[3], asyncio.get_running_loop().create_future())
+                if not receipt.done():
+                    receipt.set_result(row)
+                    print(*row, flush=True)
+        raise RuntimeError(f"finality reader exited with {await p.wait()}")
+
+    async def check_finality(signature, slot):
+        receipt = finality_receipts.setdefault(signature, asyncio.get_running_loop().create_future())
+        done, _ = await asyncio.wait((receipt, finality_task), return_when=asyncio.FIRST_COMPLETED)
+        if finality_task in done:
+            await finality_task
+        if receipt.result()[2] != slot:
+            raise RuntimeError(f"different finality and execution slots for {signature}")
 
     def agreed(rows):
         if any(row != rows[0] for row in rows[1:]):
@@ -403,7 +475,7 @@ async def client(path,recover,restart=False,wait_after_takeover=False,show_block
         if p.returncode is None:
             with contextlib.suppress(ProcessLookupError):
                 p.terminate()
-        await p.wait()
+        await p.communicate()
 
     async def verify_private(signature, source_slot):
         peer = "127.0.0.1:31908"
@@ -432,17 +504,23 @@ async def client(path,recover,restart=False,wait_after_takeover=False,show_block
                     file=f"{anchor_slot}-{anchor_id}")
 
     try:
-        primary=await watch("primary" if "wan" in roster else "native")
+        collision = "wan" in roster
+        primary=await watch("primary" if collision else "native")
         indices = range(min(2 if recover else 1, len(roster.get("wan", []))))
         observers = [await watch("hard", i) for i in indices]
         await asyncio.gather(*(wait(p,"HEAD") for p in watchers))
+        finality_reader = await watch_proofs(path, roster, "hard" if collision else "native",
+                                             path/"verify-finality", recover)
+        await wait(finality_reader, "HEAD")
+        finality_task = asyncio.create_task(publish_finality(finality_reader))
         funded = SigningKey.generate()
         funding = 10_000_000 if recover else 1_000_000
         sig=send(bytes(funded.verify_key), funding)
-        primary_receipt, *hard_receipts = await asyncio.gather(*(receipt(p,sig) for p in watchers))
+        primary_receipt, *hard_receipts = await asyncio.gather(
+            receipt(primary, sig, provisional=collision), *(receipt(p, sig) for p in observers))
         for rows in [primary_receipt, *hard_receipts[:1]]:
-            for row in rows:
-                print(*row,flush=True)
+            print(*rows[1], flush=True)
+        await check_finality(sig, primary_receipt[1][2])
         if recover:
             funded_slot = int(agreed(hard_receipts)[1][2])
             funded_id = agreed([blocks[p][funded_slot] for p in observers])
@@ -457,7 +535,7 @@ async def client(path,recover,restart=False,wait_after_takeover=False,show_block
             else:
                 recovery_payer = funded
                 pending = send(bytes(SigningKey.generate().verify_key))
-            provisional = await wait(primary,"ORDER",pending)
+            provisional = await wait(primary,"SOFT_FINALIZED",pending)
             print(*provisional,flush=True)
             if private_votes:
                 source_slot = int(provisional[2])
@@ -509,8 +587,8 @@ async def client(path,recover,restart=False,wait_after_takeover=False,show_block
                 client_times.setdefault("first_successor_submit_started", time.monotonic_ns())
                 while not any(await asyncio.gather(*(asyncio.to_thread(submit,p) for p in roster["wan"]))):await asyncio.sleep(.1)
                 execution = agreed(await asyncio.gather(*(receipt(p,sig) for p in observers)))
-                for verified in execution:
-                    print(*verified,flush=True)
+                print(*execution[1], flush=True)
+                await check_finality(sig, execution[1][2])
                 row = agreed(await asyncio.gather(*(wait(p,"RECOVERED") for p in observers)))
                 child = head(row)
                 if child["slot"] != int(slot)+1 or child["recent_blockhash"] == hash_ or int(execution[1][2]) != child["slot"]:
@@ -526,7 +604,7 @@ async def client(path,recover,restart=False,wait_after_takeover=False,show_block
                     print("RESTORED CLIENT",*row[1:],flush=True)
             evidence = dict(
                 proof_publishers=[roster["wan"][i] for i in indices],
-                funding=dict(slot=funded_slot, block_id=funded_id, signature=primary_receipt[1][-1],
+                funding=dict(slot=funded_slot, block_id=funded_id, signature=primary_receipt[1][3],
                              recipient=base58.b58encode(bytes(funded.verify_key)).decode(), lamports=funding),
                 pending=dict(slot=int(provisional[2]), signature=pending, hard_before_takeover=pending_observed),
                 takeover=takeover, successors=successors, clients_reopened=restart,
@@ -536,6 +614,11 @@ async def client(path,recover,restart=False,wait_after_takeover=False,show_block
                 evidence["private_proof"] = private
             (path/"handover.json").write_text(json.dumps(evidence,indent=2)+"\n")
     finally:
+        if finality_task:
+            finality_task.cancel()
+            await asyncio.gather(finality_task, return_exceptions=True)
+        if finality_reader:
+            await stop(finality_reader)
         await asyncio.gather(*(stop(p) for p in watchers))
 
 
@@ -543,12 +626,7 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest="action",required=True)
     init=sub.add_parser("setup");init.add_argument("inventory",type=Path);init.add_argument("directory",type=Path)
-    init.add_argument("--batch",type=int,default=0);init.add_argument("--stall-ms",type=int,default=0)
-    init.add_argument("--repair-offers",action="store_true")
-    init.add_argument("--transport",choices=("turbine","paired"),default="turbine")
-    init.add_argument("--pair-protocol",choices=("quic","tcp"),default="quic")
-    init.add_argument("--publish-events",action="store_true")
-    init.add_argument("--checkpoint-age-ms",type=int,default=0)
+    add_profile_options(init, demos=("automatic",))
     init.add_argument("--check-stream", action="store_true")
     init.add_argument("--slot-ms", type=int, choices=(20,300), default=300)
     init.add_argument("--native-wan",action="store_true",help="run stock Agave on the WAN validators in this inventory")
@@ -563,7 +641,9 @@ if __name__=="__main__":
     verify.add_argument("--wait-after-takeover",action="store_true")
     verify.add_argument("--private-votes",type=Path)
     args=parser.parse_args()
-    if args.action=="setup":setup(args)
+    if args.action=="setup":
+        resolve_profile(args)
+        setup(args)
     elif args.action=="node":node(args.directory)
     elif args.action=="probe-slots":asyncio.run(probe_slots(args.directory,args.seconds))
     else:

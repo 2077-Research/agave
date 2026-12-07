@@ -54,3 +54,18 @@ python3 "$work/package/handover.py" "$work/short-ungated" --uncoordinated --stal
 ```
 
 The default sweep runs five trials at each configured window. Each trial retains the raw private proof, the two clients' verified result, the five voters' clocks and the per-process logs. The sweep writes a summary with binary SHA-256 digests and an entry for every attempt. A premature takeover in the ungated control appears as a failed cutoff trial with its diagnostic log. The driver excludes it from cut-to-takeover measurements.
+
+## Demo profiles and client receipts
+
+Run the coordinated demo from a development bundle and the automatic demo from either bundle.
+
+```sh
+python3 "$work/package/handover.py" "$work/demo" --demo coordinated --trials 1 --seed 2077
+python3 "$work/package/smoke.py" "$work/automatic" --demo automatic --restart --seed 2077
+```
+
+Both profiles enable paired QUIC with completed-slot notifications, finality-driven checkpoint publication, and offer repair. They use `--batch 4`, `--checkpoint-age-ms 450`, and `--lan-propagation-ms 6`. The 450 ms age makes a short batch eligible for selection. LAN keeps the additional 6 ms completion reserve and WAN uses the stock reserves. The coordinated profile arms its 1 s timer at the cut. The automatic profile uses a 12 s timer throughout startup and operation. Override either timeout with `--stall-ms`, and use `--transport turbine` to compare cross-tier delivery. The run prints the effective profile and saves it in `demo.json`. The coordinated fixture limits offers to its selected proof boundary and uses WAN peer repair during the cut. LAN archive repair is available in the automatic profile.
+
+Add `--require-before-slot` to a diagnostic run that queues successive checkpoints for the same WAN leader. The check matches the early proposal to the checkpoint that finalized in that native slot.
+
+`checkpoint-host watch` reports `SOFT_FINALIZED` for provisional LAN inclusion and `HARD_FINALIZED` for verified application inclusion in the WAN hard history. `checkpoint-host watch-replay` runs independent SVM replay and reports `LOCALLY_VERIFIED` with the result. Run the two readers in separate processes when both receipts are needed. The replay reader keeps its recovery state and can reopen it. The finality reader can reverify from its registered genesis on reconnect. Load reports measure hard finality and local verification separately, and the original execution-based throughput metric continues to count successful transfers.

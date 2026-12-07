@@ -12,7 +12,7 @@ import tempfile
 
 import base58
 
-from cluster import HERE, address, setup
+from cluster import HERE, add_profile_options, address, resolve_profile, setup
 from standalone import rpc
 
 
@@ -200,7 +200,35 @@ def verify_offer_repair(directory, proof, origin, cut):
     return result
 
 
+def verify_before_slot(output):
+    from turbine_smoke import events
+
+    for log in sorted(output.glob("wan-*-validator.log")):
+        rows = events(log)
+        for line in log.read_text(errors="replace").splitlines():
+            if not line.startswith("WAN_BEFORE_SLOT "):
+                continue
+            _, slot, parent_slot, parent_id, starts = line.split()
+            slot, starts = int(slot), int(starts)
+            parent = (int(parent_slot), parent_id)
+            for proposal in rows:
+                if (proposal["event"] != "checkpoint-proposed" or proposal["related"] != parent
+                        or proposal["time"] >= starts):
+                    continue
+                if any(row["event"] == "checkpoint-applied" and row["block"] == proposal["block"]
+                       and row["related"][0] == slot and row["time"] >= proposal["time"] for row in rows):
+                    return dict(validator=log.name, native_slot=slot,
+                                proposal_lead_ms=(starts - proposal["time"]) / 1e6)
+    raise RuntimeError("no checkpoint proposed before its scheduled WAN slot start finalized")
+
+
 async def run(args):
+    if args.demo == "coordinated":
+        if args.uncoordinated:
+            raise ValueError("the coordinated demo arms the stall timer at the cut")
+        args.private_proof = True
+    elif args.demo == "automatic" and args.private_proof and not args.uncoordinated:
+        raise ValueError("the automatic demo requires an ungated stall timer")
     if args.sustain:
         args.load = True
     if args.check_stream and (args.load or args.gap or args.probe_seconds):
@@ -247,6 +275,8 @@ async def run(args):
         # An archived LAN offer could otherwise bypass the controlled cutoff
         # or isolated delivery restriction on the direct offer inbox.
         setup(args, limit_offers=limit_offers)
+        if args.demo:
+            shutil.copy2(args.directory/"client/demo.json", args.output/"demo.json")
         budget = Path(tmp)/"site-queue"
         if args.site_bps:
             budget.write_bytes(bytes(8))
@@ -260,7 +290,7 @@ async def run(args):
         async def launch(node):
             env=os.environ|{"SOLANA_RAYON_THREADS":"2","TOKIO_WORKER_THREADS":"2","RAYON_NUM_THREADS":"2"}
             if (args.gap or args.private_proof or args.repair_offers or args.transport == "paired"
-                    or args.publish_events or (observe and args.stall_ms)):
+                    or args.publish_events or args.require_before_slot or (observe and args.stall_ms)):
                 env["AGAVE_STREAM_TRACE"] = "1"
             if args.site_bps and node.parent.name == "primary":
                 env.update(AGAVE_SITE_QUEUE=str(budget), AGAVE_SITE_BPS=str(args.site_bps))
@@ -550,6 +580,9 @@ async def run(args):
                 shutil.copy2(path,args.output/f"{path.parent.parent.name}-{path.parent.name}-{path.name}")
             if args.site_bps:
                 egress_summary(args.output)
+    if args.require_before_slot:
+        proof = verify_before_slot(args.output)
+        (args.output/"early-checkpoint.json").write_text(json.dumps(proof, indent=2) + "\n")
 
 
 if __name__=="__main__":
@@ -560,23 +593,19 @@ if __name__=="__main__":
     parser.add_argument("--slot-ms",type=int,choices=(20,300),default=300)
     parser.add_argument("--seed",type=int,help="pin development validator identities and the local leader schedule")
     parser.add_argument("--baseline",choices=("lan","wan"),default="wan")
-    parser.add_argument("--batch",type=int,default=0)
-    parser.add_argument("--stall-ms",type=int,default=0)
+    add_profile_options(parser)
     parser.add_argument("--gap",action="store_true")
     parser.add_argument("--load",action="store_true",help="smoke-test the unpaced sender and independent proof readers")
     parser.add_argument("--sustain", action="store_true",
                         help="require hard execution receipts in every 10-second window of a 90-second unpaced run")
     parser.add_argument("--restart",action="store_true")
     parser.add_argument("--offline-voter",action="store_true",help="stop WAN voter 3 during both recovery payments")
-    parser.add_argument("--repair-offers",action="store_true",help="repair missing offers from WAN peers and LAN archives")
     parser.add_argument("--require-early-proposal",action="store_true",
                         help="verify that the repaired offer entered its native proposal before the block timeout")
-    parser.add_argument("--transport",choices=("turbine","paired"),default="turbine")
-    parser.add_argument("--pair-protocol",choices=("quic","tcp"),default="quic")
+    parser.add_argument("--require-before-slot", action="store_true",
+                        help="require a WAN checkpoint to be proposed before its scheduled slot and finalize")
     parser.add_argument("--drop-pair",type=int,help="disable direct originals for this WAN voter and verify peer repair")
     parser.add_argument("--site-bps",type=int,default=0,help="shared loopback egress cap for original payloads")
-    parser.add_argument("--publish-events",action="store_true",help="publish offers on validated LAN finality events")
-    parser.add_argument("--checkpoint-age-ms",type=int,default=0,help="flush a short checkpoint after this age")
     parser.add_argument("--require-adaptive-batch",action="store_true",
                         help="require a multi-block checkpoint in the adaptive cutoff")
     parser.add_argument("--private-proof",action="store_true",help="verify a client-only native proof before cutting the primary")
@@ -584,6 +613,7 @@ if __name__=="__main__":
     parser.add_argument("--race-seal",action="store_true",help="trigger the cut during a trailing checkpoint offer")
     parser.add_argument("--offer-voter",type=int,choices=range(5),help="deliver the trailing offer to only this WAN voter in a race trial")
     args=parser.parse_args()
+    resolve_profile(args)
     asyncio.run(asyncio.wait_for(run(args),240))
     if args.gap:
         from turbine_smoke import verify

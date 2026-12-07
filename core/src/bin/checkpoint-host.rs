@@ -7,98 +7,146 @@ use {
     solana_signature::Signature,
     solana_transaction::versioned::VersionedTransaction,
     std::{
+        collections::BTreeMap,
         env, fs,
         io::{self, Write},
         net::SocketAddr,
         path::{Path, PathBuf},
+        sync::{Arc, Mutex},
         thread,
         time::Duration,
     },
 };
 
+type Members = Vec<(Block, Vec<Signature>)>;
+type ReceiptCache = Arc<Mutex<BTreeMap<Block, Vec<Signature>>>>;
+
 fn transactions(
     replay: &PrimaryReplay,
     mut parent: Block,
     batch: &VerifiedBatch,
-) -> Result<Vec<(u64, Signature)>> {
+    cache: Option<&ReceiptCache>,
+) -> Result<Members> {
     let mut out = Vec::new();
     for (id, shreds) in &batch.blocks {
-        for component in replay.replay_components(parent, *id, shreds)? {
-            if let BlockComponent::EntryBatch(entries) = component {
-                for tx in entries.into_iter().flat_map(|e| e.transactions) {
-                    if let Some(sig) = tx.signatures.first() {
-                        out.push((id.slot, *sig));
-                    }
+        let cached = cache.and_then(|cache| cache.lock().unwrap().get(id).cloned());
+        let signatures = if let Some(signatures) = cached {
+            // Preserve the originals for future proof checks that need a newer
+            // epoch's stake table, even when membership is already verified.
+            replay.stage(*id, shreds)?;
+            signatures
+        } else {
+            let mut signatures = Vec::new();
+            for component in replay.replay_components(parent, *id, shreds)? {
+                if let BlockComponent::EntryBatch(entries) = component {
+                    signatures.extend(
+                        entries
+                            .into_iter()
+                            .flat_map(|e| e.transactions)
+                            .filter_map(|tx| tx.signatures.first().copied()),
+                    );
                 }
             }
-        }
+            signatures
+        };
+        out.push((*id, signatures));
         parent = *id;
     }
     Ok(out)
 }
-fn applied(
-    stage: &str,
-    replay: &PrimaryReplay,
-    parent: Block,
-    batch: checkpoint::Batch,
-) -> Result<Block> {
-    let checked = replay.verify(parent, batch)?;
-    applied_verified(stage, replay, parent, checked)
+
+fn finality_event(stage: &str) -> &'static str {
+    match stage {
+        "primary" | "receipt" => "SOFT_FINALIZED",
+        _ => "HARD_FINALIZED",
+    }
 }
-fn applied_verified(
+
+fn verified(
     stage: &str,
     replay: &PrimaryReplay,
     parent: Block,
     checked: VerifiedBatch,
+    cache: Option<&ReceiptCache>,
+    execute: bool,
 ) -> Result<Block> {
-    let members = transactions(replay, parent, &checked)?;
+    let members = transactions(replay, parent, &checked, cache)?;
+    let tip = checked.blocks.last().context("empty verified batch")?.0;
     let benchmark = env::var_os("AGAVE_BENCH_BLOCKS").is_some();
-    let mut out = io::BufWriter::new(io::stdout().lock());
-    if benchmark {
-        let tip = checked.blocks.last().context("empty verified batch")?.0;
-        writeln!(
-            out,
-            "VERIFIED {stage} {} {} {}",
-            tip.slot,
-            tip.block_id,
-            monotonic_ns()
-        )?;
-        let bank = replay.bank();
-        for (id, shreds) in &checked.blocks {
+    let event = finality_event(stage);
+    {
+        let mut out = io::BufWriter::new(io::stdout().lock());
+        if benchmark {
             writeln!(
                 out,
-                "BLOCK {stage} {} {} {} {}",
-                id.slot,
-                id.block_id,
-                shreds.len(),
-                bank.max_data_shreds_per_slot_for_slot(id.slot)
+                "VERIFIED {stage} {} {} {}",
+                tip.slot,
+                tip.block_id,
+                monotonic_ns()
+            )?;
+            let bank = replay.bank();
+            for (id, shreds) in &checked.blocks {
+                writeln!(
+                    out,
+                    "BLOCK {stage} {} {} {} {}",
+                    id.slot,
+                    id.block_id,
+                    shreds.len(),
+                    bank.max_data_shreds_per_slot_for_slot(id.slot)
+                )?;
+            }
+        }
+        for (block, signatures) in &members {
+            for sig in signatures {
+                writeln!(out, "{event} {stage} {} {sig}", block.slot)?;
+            }
+        }
+        out.flush()?;
+    }
+    if execute {
+        replay.apply_verified(parent, checked)?;
+        let bank = replay.bank();
+        let mut out = io::BufWriter::new(io::stdout().lock());
+        if benchmark {
+            writeln!(
+                out,
+                "EXECUTED {stage} {} {} {}",
+                tip.slot,
+                tip.block_id,
+                monotonic_ns()
             )?;
         }
+        for (block, signatures) in members {
+            for sig in signatures {
+                if let Some((slot, status)) = bank.get_signature_status_slot(&sig)
+                    && slot == block.slot
+                {
+                    report_execution(&mut out, stage, slot, sig, status)?;
+                }
+            }
+        }
+        out.flush()?;
     }
-    for (slot, sig) in &members {
-        writeln!(out, "ORDER {stage} {slot} {sig}")?;
-    }
-    out.flush()?;
-    let next = replay.apply_verified(parent, checked)?;
-    let bank = replay.bank();
-    let successful: Vec<_> = members.into_iter().filter(|(slot, sig)| {
-        matches!(bank.get_signature_status_slot(sig), Some((s, Ok(()))) if s == *slot)
-    }).collect();
-    if benchmark {
-        writeln!(
-            out,
-            "EXECUTED {stage} {} {} {}",
-            next.slot,
-            next.block_id,
-            monotonic_ns()
-        )?;
-    }
-    for (slot, sig) in successful {
-        writeln!(out, "EXEC {stage} {slot} {sig}")?;
-    }
-    out.flush()?;
-    Ok(next)
+    Ok(tip)
 }
+
+fn report_execution(
+    out: &mut impl Write,
+    stage: &str,
+    slot: u64,
+    sig: Signature,
+    status: Result<(), impl std::fmt::Debug>,
+) -> Result<()> {
+    match status {
+        Ok(()) => writeln!(out, "LOCALLY_VERIFIED {stage} {slot} {sig} ok")?,
+        Err(error) => writeln!(
+            out,
+            "LOCALLY_VERIFIED {stage} {slot} {sig} failed {error:?}"
+        )?,
+    }
+    Ok(())
+}
+
 // Timestamps are taken on the client before pipe and per-signature logging.
 fn monotonic_ns() -> u64 {
     let mut ts = libc::timespec {
@@ -113,22 +161,26 @@ fn monotonic_ns() -> u64 {
     ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64
 }
 fn watch_order(
-    genesis: &Path,
-    state: &Path,
+    replay: &PrimaryReplay,
     peer: SocketAddr,
     originals: SocketAddr,
+    cache: Option<&ReceiptCache>,
 ) -> Result<()> {
     use solana_runtime::validated_block_finalization::ValidatedBlockFinalizationCert;
-    let replay = PrimaryReplay::from_genesis(genesis, state)?;
     let mut head = replay.anchor();
     let mut carrier = head.slot;
     let mut retry_from = None;
-    println!("HEAD receipt {}", head.slot);
+    if cache.is_none() {
+        println!("HEAD receipt {}", head.slot);
+    }
     loop {
         let (next, cert) = match network::next_certificate(peer, carrier, head.slot) {
             Ok(v) => v,
             Err(e) if e.downcast_ref::<std::io::Error>().is_some() => {
-                log::debug!("certificate request after carrier {carrier}, head {}: {e:#}", head.slot);
+                log::debug!(
+                    "certificate request after carrier {carrier}, head {}: {e:#}",
+                    head.slot
+                );
                 thread::sleep(Duration::from_millis(20));
                 continue;
             }
@@ -156,13 +208,15 @@ fn watch_order(
             }
         };
         let tip = valid.block();
-        println!("ARRIVED receipt {} {} {received}", tip.slot, tip.block_id);
-        println!(
-            "CERT receipt {} {} {}",
-            tip.slot,
-            tip.block_id,
-            monotonic_ns()
-        );
+        if cache.is_none() {
+            println!("ARRIVED receipt {} {} {received}", tip.slot, tip.block_id);
+            println!(
+                "CERT receipt {} {} {}",
+                tip.slot,
+                tip.block_id,
+                monotonic_ns()
+            );
+        }
         let mut cursor = tip;
         let mut blocks = Vec::new();
         while cursor != head {
@@ -193,11 +247,23 @@ fn watch_order(
                 certificate: cert,
             },
         )?;
-        let members = transactions(&replay, head, &checked)?;
-        let when = monotonic_ns();
-        println!("VERIFIED receipt {} {} {when}", tip.slot, tip.block_id);
-        for (slot, sig) in members {
-            println!("RECEIPT receipt {slot} {sig}");
+        let members = transactions(replay, head, &checked, None)?;
+        if let Some(cache) = cache {
+            let mut cache = cache.lock().unwrap();
+            cache.extend(members);
+            while cache.len() > 128 {
+                cache.pop_first();
+            }
+        } else {
+            let when = monotonic_ns();
+            let mut out = io::BufWriter::new(io::stdout().lock());
+            writeln!(out, "VERIFIED receipt {} {} {when}", tip.slot, tip.block_id)?;
+            for (block, signatures) in members {
+                for sig in signatures {
+                    writeln!(out, "SOFT_FINALIZED receipt {} {sig}", block.slot)?;
+                }
+            }
+            out.flush()?;
         }
         head = tip;
         // The certificate proves its source prefix. An earlier carrier can
@@ -216,10 +282,10 @@ fn main() -> Result<()> {
                 "watch-order GENESIS STATE CERT_PEER ORIGINAL_PEER"
             );
             watch_order(
-                Path::new(&a[1]),
-                Path::new(&a[2]),
+                &PrimaryReplay::from_genesis(Path::new(&a[1]), Path::new(&a[2]))?,
                 a[3].parse()?,
                 a[4].parse()?,
+                None,
             )
         }
         #[cfg(feature = "handover-test")]
@@ -294,9 +360,9 @@ fn main() -> Result<()> {
                     let secondary = state.join("pair-reader");
                     let events = env::var_os("AGAVE_PAIR_EVENTS").map(PathBuf::from);
                     thread::spawn(move || {
-                        if let Err(error) = checkpoint::pair::publish(
-                            &ledger, &secondary, peers, events.as_deref(),
-                        ) {
+                        if let Err(error) =
+                            checkpoint::pair::publish(&ledger, &secondary, peers, events.as_deref())
+                        {
                             eprintln!("paired publication failed: {error:#}");
                             std::process::exit(1);
                         }
@@ -347,13 +413,20 @@ fn main() -> Result<()> {
             }
             network::publish(&ledger, &proofs, head, 1, false)
         }
-        Some("watch") => {
+        Some("watch" | "watch-replay") => {
             ensure!(
                 a.len() == 5 || a.len() == 6 || a.len() == 7,
                 "watch GENESIS STATE PEER STAGE [WAN_GENESIS [COMMITTEE]]"
             );
+            let execute = a[0] == "watch-replay";
             let state = Path::new(&a[2]);
             fs::create_dir_all(state)?;
+            // A finality-only reader can reverify proofs from genesis on
+            // reconnect. The independent execution reader owns its saved bank.
+            let scratch = (!execute)
+                .then(|| tempfile::tempdir_in(state))
+                .transpose()?;
+            let state = scratch.as_ref().map_or(state, |dir| dir.path());
             let local = PrimaryReplay::from_genesis(Path::new(&a[1]), &state.join("source"))?;
             let peer: SocketAddr = a[3].parse()?;
             let stage = &a[4];
@@ -369,6 +442,31 @@ fn main() -> Result<()> {
             let mut head = wan.as_ref().map_or(app, PrimaryReplay::anchor);
             let mut progress = checkpoint::progress::Progress::new(head, app);
             let mut recovered: Option<checkpoint::recovery::ApplicationBank> = None;
+            let mut recovering = false;
+            let (lan, receipts) = if !execute
+                && wan.is_some()
+                && let (Ok(peer), Ok(originals)) = (
+                    env::var("AGAVE_CLIENT_LAN_CERT"),
+                    env::var("AGAVE_CLIENT_LAN_ORIGINAL"),
+                ) {
+                let lan = Arc::new(PrimaryReplay::from_genesis(
+                    Path::new(&a[1]),
+                    &state.join("lan"),
+                )?);
+                let cache = ReceiptCache::default();
+                let (reader, cached) = (lan.clone(), cache.clone());
+                let (peer, originals) = (peer.parse()?, originals.parse()?);
+                thread::Builder::new()
+                    .name("lan-receipts".into())
+                    .spawn(move || {
+                        if let Err(error) = watch_order(&reader, peer, originals, Some(&cached)) {
+                            log::warn!("LAN receipt cache: {error:#}");
+                        }
+                    })?;
+                (Some(lan), Some(cache))
+            } else {
+                (None, None)
+            };
             if let Some(mut saved) = checkpoint::progress::Progress::load(state)? {
                 ensure!(
                     saved.native_anchor == head,
@@ -382,6 +480,7 @@ fn main() -> Result<()> {
                 head = saved.native;
                 app = saved.application;
                 if saved.recovering {
+                    recovering = true;
                     println!(
                         "RECOVERED {} {} {}",
                         app.slot,
@@ -392,6 +491,8 @@ fn main() -> Result<()> {
                 }
                 println!("HEAD {stage} {}", head.slot);
                 progress = saved;
+            } else if !execute {
+                println!("HEAD {stage} {}", head.slot);
             }
             loop {
                 let batch = match network::fetch(peer, head) {
@@ -422,11 +523,15 @@ fn main() -> Result<()> {
                                 "invalid authority boundary"
                             );
                             if kind == control::ENTER {
-                                ensure!(recovered.is_none());
+                                ensure!(!recovering);
                                 let committee = committee
                                     .as_ref()
                                     .context("missing registered recovery committee")?;
                                 committee.verify(&boundary, &data)?;
+                                recovering = true;
+                                if !execute {
+                                    continue;
+                                }
                                 progress.enter_recovery(committee);
                                 let timing = env::var_os("AGAVE_BENCH_RECOVERY").is_some();
                                 if timing {
@@ -454,11 +559,9 @@ fn main() -> Result<()> {
                                 );
                                 recovered = Some(bank);
                             } else {
-                                ensure!(kind == control::SUCCESSOR);
+                                ensure!(kind == control::SUCCESSOR && recovering);
                                 let parent = app;
                                 app = checkpoint::successor(app, id)?;
-                                let parent_bank =
-                                    recovered.take().context("successor before takeover")?;
                                 let mut members = Vec::new();
                                 for wire in checkpoint::recovery::transactions(&data)? {
                                     let tx: VersionedTransaction =
@@ -470,20 +573,26 @@ fn main() -> Result<()> {
                                     );
                                 }
                                 for sig in &members {
-                                    println!("ORDER {stage} {} {sig}", app.slot);
+                                    println!("HARD_FINALIZED {stage} {} {sig}", app.slot);
                                 }
+                                if !execute {
+                                    continue;
+                                }
+                                let parent_bank =
+                                    recovered.take().context("successor before takeover")?;
                                 let bank = checkpoint::execute_send(parent_bank, app.slot, &data)?;
                                 for sig in members {
                                     let (slot, status) = bank
                                         .get_signature_status_slot(&sig)
                                         .context("missing recovery result")?;
                                     ensure!(slot == app.slot, "wrong recovery execution slot");
-                                    match status {
-                                        Ok(()) => println!("EXEC {stage} {slot} {sig}"),
-                                        Err(error) => {
-                                            println!("EXEC_ERROR {stage} {slot} {sig} {error:?}")
-                                        }
-                                    }
+                                    report_execution(
+                                        &mut io::stdout().lock(),
+                                        stage,
+                                        slot,
+                                        sig,
+                                        status,
+                                    )?;
                                 }
                                 checkpoint::progress::Progress::retain_send(
                                     state, app, parent, &data,
@@ -498,7 +607,7 @@ fn main() -> Result<()> {
                                 recovered = Some(bank);
                             }
                         } else if let Some(raw) = r.record.batch {
-                            ensure!(recovered.is_none());
+                            ensure!(!recovering);
                             if let Some(seal) = checkpoint::stream::Seal::decode(&raw)? {
                                 let peers: Vec<SocketAddr> = env::var("AGAVE_SOURCE_PEERS")?
                                     .split(',')
@@ -506,7 +615,18 @@ fn main() -> Result<()> {
                                     .collect::<Result<_, _>>()?;
                                 ensure!(!peers.is_empty(), "no source repair peers configured");
                                 let count = seal.count;
-                                let verified = seal.verify(app, &local, |id| {
+                                if !execute {
+                                    local.refresh_authority(app, seal.certificate.slot)?;
+                                }
+                                let checked = seal.verify(app, &local, |id| {
+                                    if let Some(lan) = &lan
+                                        && let Ok(original) = lan.cached_original(id)
+                                    {
+                                        return Ok(original);
+                                    }
+                                    if let Ok(original) = local.cached_original(id) {
+                                        return Ok(original);
+                                    }
                                     loop {
                                         for peer in &peers {
                                             if let Ok(original) =
@@ -522,21 +642,52 @@ fn main() -> Result<()> {
                                     && !Path::new(&file).exists()
                                 {
                                     fs::write(file, &raw)?;
-                                    for (id, _) in &verified.blocks {
+                                    for (id, _) in &checked.blocks {
                                         println!("SOURCE {} {}", id.slot, id.block_id);
                                     }
                                 }
                                 println!("COMPACT {count} {} {}", raw.len(), id.slot);
-                                app = applied_verified(stage, &local, app, verified)?;
+                                app = verified(
+                                    stage,
+                                    &local,
+                                    app,
+                                    checked,
+                                    receipts.as_ref(),
+                                    execute,
+                                )?;
                             } else {
-                                app =
-                                    applied(stage, &local, app, wincode::deserialize_exact(&raw)?)?;
+                                let batch: checkpoint::Batch = wincode::deserialize_exact(&raw)?;
+                                if !execute {
+                                    local.refresh_authority(app, batch.certificate.slot)?;
+                                }
+                                app = verified(
+                                    stage,
+                                    &local,
+                                    app,
+                                    local.verify(app, batch)?,
+                                    receipts.as_ref(),
+                                    execute,
+                                )?;
                             }
                         }
                     }
                 } else {
-                    head = applied(stage, &local, head, batch)?;
+                    if !execute {
+                        local.refresh_authority(head, batch.certificate.slot)?;
+                    }
+                    head = verified(
+                        stage,
+                        &local,
+                        head,
+                        local.verify(head, batch)?,
+                        None,
+                        execute,
+                    )?;
                     app = head;
+                }
+                if !execute {
+                    println!("HEAD {stage} {}", head.slot);
+                    continue;
                 }
                 if let Some(wan) = &wan {
                     wan.sync()?;

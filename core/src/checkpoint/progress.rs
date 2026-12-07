@@ -3,13 +3,19 @@ use {
     super::{AppliedRecord, PrimaryReplay, control, execute_send, key},
     agave_votor_messages::consensus_message::Block,
     anyhow::{Context, Result, ensure},
+    solana_runtime::slot_params::DEFAULT_MAX_ENTRY_BYTES_PER_SLOT,
     std::{
         fs::{self, File},
-        io::Write,
+        io::{Read, Write},
         path::Path,
     },
     wincode::{SchemaRead, SchemaWrite},
 };
+
+// The legacy slot regime has the largest recovery byte budget. The saved
+// tuple adds a 40-byte parent ID and an eight-byte Wincode sequence length.
+const MAX_SEND_BYTES: usize = DEFAULT_MAX_ENTRY_BYTES_PER_SLOT as usize;
+const MAX_SEND_FILE_BYTES: usize = MAX_SEND_BYTES + 48;
 
 #[derive(Clone, Copy, Debug, SchemaRead, SchemaWrite)]
 pub struct Progress {
@@ -73,6 +79,10 @@ impl Progress {
             parent.slot.checked_add(1) == Some(child.slot),
             "wrong saved successor height"
         );
+        ensure!(
+            wire.len() <= MAX_SEND_BYTES,
+            "oversized saved recovery block"
+        );
         save(
             dir,
             &format!("send-{}-{}", child.slot, child.block_id),
@@ -80,9 +90,18 @@ impl Progress {
         )
     }
     pub(super) fn read_send(dir: &Path, child: Block) -> Result<(Block, Vec<u8>)> {
-        let raw = fs::read(dir.join(format!("send-{}-{}", child.slot, child.block_id)))
+        let file = File::open(dir.join(format!("send-{}-{}", child.slot, child.block_id)))
             .context("missing finalized recovery block")?;
-        let (parent, wire): (Block, Vec<u8>) = wincode::deserialize_exact(&raw)?;
+        let mut raw = Vec::new();
+        file.take((MAX_SEND_FILE_BYTES + 1) as u64)
+            .read_to_end(&mut raw)?;
+        ensure!(
+            raw.len() <= MAX_SEND_FILE_BYTES,
+            "oversized saved recovery block"
+        );
+        let config = wincode::config::Configuration::default()
+            .with_preallocation_size_limit::<MAX_SEND_BYTES>();
+        let (parent, wire): (Block, Vec<u8>) = wincode::config::deserialize_exact(&raw, config)?;
         ensure!(
             parent.slot.checked_add(1) == Some(child.slot),
             "invalid saved successor height"
@@ -181,4 +200,22 @@ fn save(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     temp.persist(dir.join(name))?;
     File::open(dir)?.sync_all()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_recovery_block_round_trips_above_default_wincode_limit() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let parent = Block::default();
+        let child = Block { slot: 1, ..parent };
+        for size in [4 * 1024 * 1024 + 1, MAX_SEND_BYTES] {
+            let wire = vec![0x55; size];
+            Progress::retain_send(dir.path(), child, parent, &wire)?;
+            assert_eq!(Progress::read_send(dir.path(), child)?, (parent, wire));
+        }
+        Ok(())
+    }
 }

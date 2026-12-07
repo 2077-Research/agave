@@ -95,11 +95,9 @@ async def observe(process, stage, output, ready):
                     verified, executed = now, None
                 elif row.startswith("EXECUTED "):
                     executed = now
-            elif row.startswith(("RECEIPT ", "ORDER ")) and verified is not None:
+            elif row.startswith(("SOFT_FINALIZED ", "HARD_FINALIZED ")) and verified is not None:
                 now = verified
-            elif row.startswith("RECEIPT "):
-                raise ValueError("inclusion arrived before verification")
-            elif row.startswith("EXEC ") and executed is not None:
+            elif row.startswith("LOCALLY_VERIFIED ") and executed is not None:
                 now = executed
             trace.write(f"{now}\t{row}\n")
             if row.startswith("HEAD "):
@@ -125,12 +123,15 @@ async def run(args):
     pool = ProcessPoolExecutor(args.workers, mp_context=multiprocessing.get_context("spawn"))
     try:
         readiness = []
-        for stage in (*stages,"receipt"):
-            p = await watch_proofs(root, roster, stage, output / ("verify-"+stage), blocks=True)
+        hard = stages[-1]
+        readers_to_start = [(stage, stage, stage == "primary") for stage in (*stages, "receipt")]
+        readers_to_start.append((hard, hard + "-replay", True))
+        for stage, trace, replay in readers_to_start:
+            p = await watch_proofs(root, roster, stage, output / ("verify-"+trace), blocks=True, replay=replay)
             watchers.append(p)
             ready = asyncio.Event()
             readiness.append(ready.wait())
-            readers.append(asyncio.create_task(observe(p, stage, output, ready)))
+            readers.append(asyncio.create_task(observe(p, trace, output, ready)))
         async def guard(job):
             done, _ = await asyncio.wait([job, *readers], return_when=asyncio.FIRST_COMPLETED)
             for reader in readers:
@@ -147,7 +148,8 @@ async def run(args):
         params = {**config, "peers":roster, "client":socket.gethostname(), "workers":args.workers,
                   "rpc_batch":args.rpc_batch, "warmup_start":start, "window_seconds":args.window_seconds, "measure_start":measure,
                   "measure_stop":stop, "drain_stop":end, "receipt_profile":"verified certificate and transaction inclusion",
-                  "throughput_cohort":"measured submissions", "clock":"client CLOCK_MONOTONIC, nanoseconds"}
+                  "independent_replay":True, "throughput_cohort":"measured submissions",
+                  "clock":"client CLOCK_MONOTONIC, nanoseconds"}
         (output / "parameters.json").write_text(json.dumps(params, indent=2)+"\n")
         loop = asyncio.get_running_loop()
         for worker in range(args.workers):

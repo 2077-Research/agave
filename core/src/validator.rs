@@ -324,6 +324,7 @@ pub type CheckpointFactory = dyn Fn(
 
 pub struct ValidatorConfig {
     pub checkpoints: Option<Arc<CheckpointFactory>>,
+    pub lan_propagation_reserve: Option<Duration>,
     /// Log messages go to `stderr` if `None`
     pub log_config: Option<ValidatorLogConfig>,
     pub expected_genesis_hash: Option<Hash>,
@@ -408,6 +409,7 @@ impl ValidatorConfig {
     pub fn default_for_test() -> Self {
         Self {
             checkpoints: None,
+            lan_propagation_reserve: None,
             log_config: None,
             expected_genesis_hash: None,
             expected_bank_hash: None,
@@ -1570,6 +1572,11 @@ impl Validator {
             optimistic_parent_receiver: optimistic_parent_receiver.clone(),
             highest_finalized: highest_finalized.clone(),
             block_user_agent_override: config.block_user_agent_override.clone(),
+            propagation_reserve: if config.checkpoints.is_none() {
+                config.lan_propagation_reserve
+            } else {
+                None
+            },
             banking_stage_sender: banking_stage_sender_for_bcl,
             sharable_banks: bank_forks.read().unwrap().sharable_banks(),
         };
