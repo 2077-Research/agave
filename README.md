@@ -1,7 +1,5 @@
 # Collision on Agave
 
-Collision checkpoints the LAN application chain on a WAN validator committee. If the LAN stops, the WAN can take over and continue execution from the verified checkpoint.
-
 ## LAN-to-WAN failover results
 
 **25 of 25 coordinated loopback trials preserved the exact client-verified checkpoint and verified a new transfer after takeover.** Both clients verified takeover in a median of **2.03 s** with the one-second stall window armed at the cut. They verified the first recovery transfer in a median of **2.78 s**.
@@ -18,7 +16,7 @@ Collision checkpoints the LAN application chain on a WAN validator committee. If
 
 Both measurements start at the LAN cutoff. Takeover ends when both clients verify WAN authority. First recovery execution ends when both clients independently verify the recovery block and its transfer.
 
-The sweep used four LAN validators and five WAN validators on one host, with 300 ms target slots and four LAN blocks per checkpoint. In a separate control, running the one-second timer during warmup caused takeover before the cut. An isolated-delivery trial with a 12-second window took 22.48 s to verify takeover. Production failover times and geographic performance require separate measurements. [Measurement conditions](benchmarks/handover/README.md#measurement-conditions) · [Diagnostic trial data](benchmarks/handover/results/diagnosis.json)
+The sweep used four LAN validators and five WAN validators on one host, with 300 ms target slots and four LAN blocks per checkpoint. In a separate control, running the one-second timer during warmup caused takeover before the cut. Production failover times and geographic performance require separate measurements. [Measurement conditions](benchmarks/handover/README.md#measurement-conditions) · [Diagnostic trial data](benchmarks/handover/results/diagnosis.json)
 
 ## Evidence and reproduction
 
