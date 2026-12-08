@@ -1,8 +1,6 @@
-# WAN vs. LAN performance
+# WAN vs. LAN
 
 ## Results
-
-At a 100 ms slot target, stock Agave finalized **48,574 transfers/s on LAN** and **10,148 transfers/s on WAN** in the published pair, a **4.79×** difference.
 
 | Slot target | Agave build | LAN finalized TPS | WAN finalized TPS | LAN / WAN |
 | ---: | --- | ---: | ---: | ---: |
