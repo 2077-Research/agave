@@ -1,0 +1,102 @@
+{
+  "200": {
+    "lan": {
+      "sampled_dispatches": 19084,
+      "finalized_samples": 1605,
+      "finality_ms": {
+        "p50": 2290.170869,
+        "p95": 4629.945491,
+        "p99": 5254.41266
+      }
+    },
+    "wan": {
+      "sampled_dispatches": 2720,
+      "finalized_samples": 752,
+      "finality_ms": {
+        "p50": 628.934342,
+        "p95": 4901.92807,
+        "p99": 5637.609873
+      }
+    }
+  },
+  "100": {
+    "lan": {
+      "sampled_dispatches": 19517,
+      "finalized_samples": 3085,
+      "finality_ms": {
+        "p50": 1585.885968,
+        "p95": 4203.643288,
+        "p99": 5768.179706
+      }
+    },
+    "wan": {
+      "sampled_dispatches": 3045,
+      "finalized_samples": 666,
+      "finality_ms": {
+        "p50": 939.773072,
+        "p95": 5087.860317,
+        "p99": 5791.159785
+      }
+    }
+  },
+  "50": {
+    "lan": {
+      "sampled_dispatches": 20129,
+      "finalized_samples": 2093,
+      "finality_ms": {
+        "p50": 2029.581465,
+        "p95": 4359.624674,
+        "p99": 5106.711643
+      }
+    },
+    "wan": {
+      "sampled_dispatches": 3341,
+      "finalized_samples": 598,
+      "finality_ms": {
+        "p50": 1134.337944,
+        "p95": 3114.690402,
+        "p99": 3189.782373
+      }
+    }
+  },
+  "20": {
+    "lan": {
+      "sampled_dispatches": 19875,
+      "finalized_samples": 1249,
+      "finality_ms": {
+        "p50": 1666.444936,
+        "p95": 5845.346504,
+        "p99": 8004.826064
+      }
+    },
+    "wan": {
+      "sampled_dispatches": 4750,
+      "finalized_samples": 377,
+      "finality_ms": {
+        "p50": 1142.35401,
+        "p95": 4708.063962,
+        "p99": 4819.969526
+      }
+    }
+  },
+  "10": {
+    "lan": {
+      "sampled_dispatches": 19748,
+      "finalized_samples": 578,
+      "finality_ms": {
+        "p50": 1504.695453,
+        "p95": 4837.052539,
+        "p99": 5422.940944
+      }
+    },
+    "wan": {
+      "sampled_dispatches": 5054,
+      "finalized_samples": 285,
+      "finality_ms": {
+        "p50": 1109.465657,
+        "p95": 2672.787312,
+        "p99": 4676.474482
+      }
+    }
+  }
+}
