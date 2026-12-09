@@ -80,12 +80,17 @@ fn random() -> Result<[u8; 32]> {
     Ok(x)
 }
 fn publish(path: &Path, bytes: &[u8]) -> Result<()> {
-    let tmp = path.with_extension("tmp");
-    let mut f = File::create(&tmp)?;
-    f.write_all(bytes)?;
-    f.sync_all()?;
-    fs::rename(&tmp, path)?;
-    File::open(path.parent().context("missing ballot directory")?)?.sync_all()?;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = path.parent().context("missing ballot directory")?;
+    // Concurrent deliveries can carry the same deterministic observation.
+    let mut file = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o666))
+        .tempfile_in(dir)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    File::open(dir)?.sync_all()?;
     Ok(())
 }
 
@@ -406,6 +411,26 @@ pub fn monotonic_ns() -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simultaneous_ballot_writes_can_both_finish() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let ballot = dir.path().join("ballot");
+        let ready = std::sync::Barrier::new(2);
+        let bytes = [7; 96];
+        std::thread::scope(|scope| -> Result<()> {
+            let other = scope.spawn(|| {
+                ready.wait();
+                publish(&ballot, &bytes)
+            });
+            ready.wait();
+            let result = publish(&ballot, &bytes);
+            other.join().unwrap()?;
+            result
+        })?;
+        assert_eq!(fs::read(ballot)?, bytes);
+        Ok(())
+    }
 
     #[test]
     fn stall_at_237_cannot_authorize_takeover_at_300() -> Result<()> {

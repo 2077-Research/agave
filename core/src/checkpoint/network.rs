@@ -20,6 +20,7 @@ use {
         thread,
         time::Duration,
     },
+    tokio::sync::Semaphore,
 };
 
 pub fn read_ledger(path: &Path) -> Result<Blockstore> {
@@ -44,6 +45,8 @@ pub(super) fn live_ledger(path: &Path, secondary: PathBuf) -> Result<Blockstore>
 }
 
 pub(super) const MAX_FRAME: usize = 128 * 1024 * 1024;
+const TCP_CONNECTIONS: usize = 8;
+
 fn stream_timeout(stream: &TcpStream) -> Result<()> {
     let limit = Some(Duration::from_secs(8));
     stream.set_read_timeout(limit)?;
@@ -57,23 +60,39 @@ pub fn connect(peer: SocketAddr) -> Result<TcpStream> {
 }
 pub fn serve(
     addr: SocketAddr,
-    mut handle: impl FnMut(&mut TcpStream) -> Result<()> + Send + 'static,
+    handle: impl Fn(&mut TcpStream) -> Result<()> + Send + Sync + 'static,
 ) -> Result<()> {
-    serve_listener(TcpListener::bind(addr)?, move |mut stream| {
-        handle(&mut stream)
-    })
+    serve_listener(TcpListener::bind(addr)?, TCP_CONNECTIONS, handle)
 }
 
 pub(super) fn serve_listener(
     listener: TcpListener,
-    mut handle: impl FnMut(TcpStream) -> Result<()> + Send + 'static,
+    max_connections: usize,
+    handle: impl Fn(&mut TcpStream) -> Result<()> + Send + Sync + 'static,
 ) -> Result<()> {
+    let connections = Arc::new(Semaphore::new(max_connections));
+    let handle = Arc::new(handle);
     thread::Builder::new()
         .name("checkpoint-listener".into())
         .spawn(move || {
-            for stream in listener.incoming().flatten() {
-                if let Err(e) = stream_timeout(&stream).and_then(|_| handle(stream)) {
-                    log::debug!("checkpoint request: {e:#}");
+            for mut stream in listener.incoming().flatten() {
+                let Ok(permit) = connections.clone().try_acquire_owned() else {
+                    // Close excess connections so retrying clients can reconnect.
+                    continue;
+                };
+                let handle = handle.clone();
+                let worker = thread::Builder::new()
+                    .name("checkpoint-connection".into())
+                    .spawn(move || {
+                        let _permit = permit;
+                        if let Err(error) =
+                            stream_timeout(&stream).and_then(|_| handle(&mut stream))
+                        {
+                            log::debug!("checkpoint request: {error:#}");
+                        }
+                    });
+                if let Err(error) = worker {
+                    log::warn!("cannot start checkpoint connection: {error}");
                 }
             }
         })?;
@@ -114,6 +133,34 @@ fn interrupted_proof_frame_is_a_retryable_read_error() {
         error.downcast_ref::<io::Error>().unwrap().kind(),
         io::ErrorKind::UnexpectedEof,
     );
+}
+
+#[cfg(test)]
+#[test]
+fn checkpoint_listener_services_a_request_while_another_is_pending() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?;
+    let (started, workers) = crossbeam_channel::bounded(2);
+    serve_listener(listener, TCP_CONNECTIONS, move |socket| {
+        started.send(())?;
+        let mut request = [0];
+        socket.read_exact(&mut request)?;
+        socket.write_all(&request)?;
+        Ok(())
+    })?;
+    let mut first = connect(addr)?;
+    workers.recv_timeout(Duration::from_secs(3))?;
+
+    let mut second = connect(addr)?;
+    workers.recv_timeout(Duration::from_secs(3))?;
+    for (socket, request) in [(&mut second, [2]), (&mut first, [1])] {
+        socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+        socket.write_all(&request)?;
+        let mut reply = [0];
+        socket.read_exact(&mut reply)?;
+        assert_eq!(reply, request);
+    }
+    Ok(())
 }
 
 // A relayed seal carries only the bounded native certificate and the range.
@@ -299,13 +346,16 @@ pub fn fetch(peer: SocketAddr, head: Block) -> Result<Option<Batch>> {
 /// Read certificates from completed carrier footers, independently of the
 /// rooted execution-proof publisher. Clients authenticate the certificate.
 pub fn serve_certificates(addr: SocketAddr, ledger: &Path, secondary: PathBuf) -> Result<()> {
-    let mut store = live_ledger(ledger, secondary)?;
+    let store = Mutex::new(live_ledger(ledger, secondary)?);
     serve(addr, move |s| {
         let mut request = [0; 16];
         s.read_exact(&mut request)?;
         let (after, head): (u64, u64) = wincode::deserialize_exact(&request)?;
-        store.catch_up_with_primary()?;
-        let result = scan_certificates(&store, after, head)?;
+        let result = {
+            let mut store = store.lock().unwrap();
+            store.catch_up_with_primary()?;
+            scan_certificates(&store, after, head)?
+        };
         write_frame(s, &wincode::serialize(&result)?)
     })
 }

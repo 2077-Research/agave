@@ -163,43 +163,25 @@ fn listen_tcp(
     listener: TcpListener,
     retain: impl Fn(Block, &[u8]) -> Result<()> + Send + Sync + 'static,
 ) -> Result<()> {
-    let connections = Arc::new(Semaphore::new(TCP_CONNECTIONS));
-    let bytes = Arc::new(Semaphore::new(PAIR_BYTES));
-    let retain = Arc::new(retain);
-    network::serve_listener(listener, move |mut socket| {
-        let permit = connections
-            .clone()
-            .try_acquire_owned()
-            .context("paired TCP connection limit reached")?;
-        let (bytes, retain) = (bytes.clone(), retain.clone());
+    let bytes = Semaphore::new(PAIR_BYTES);
+    network::serve_listener(listener, TCP_CONNECTIONS, move |socket| {
         socket.set_nodelay(true)?;
-        thread::Builder::new()
-            .name("paired-tcp-rx".into())
-            .spawn(move || {
-                let _permit = permit;
-                let result = (|| -> Result<()> {
-                    loop {
-                        let mut header = [0; FRAME_HEADER];
-                        socket.read_exact(&mut header)?;
-                        let id = wincode::deserialize_exact(&header[..40])?;
-                        let size = u32::from_be_bytes(header[40..].try_into()?);
-                        ensure!(
-                            size as usize <= network::MAX_FRAME,
-                            "oversized paired original"
-                        );
-                        let _bytes = bytes
-                            .try_acquire_many(size + FRAME_HEADER as u32)
-                            .context("paired TCP byte limit reached")?;
-                        let raw = network::read_payload(&mut socket, size as usize)?;
-                        retain(id, &raw)?;
-                        socket.write_all(&[1])?;
-                    }
-                })();
-                if let Err(error) = result {
-                    log::debug!("paired TCP original: {error:#}");
-                }
-            })?;
-        Ok(())
+        loop {
+            let mut header = [0; FRAME_HEADER];
+            socket.read_exact(&mut header)?;
+            let id = wincode::deserialize_exact(&header[..40])?;
+            let size = u32::from_be_bytes(header[40..].try_into()?);
+            ensure!(
+                size as usize <= network::MAX_FRAME,
+                "oversized paired original"
+            );
+            let _bytes = bytes
+                .try_acquire_many(size + FRAME_HEADER as u32)
+                .context("paired TCP byte limit reached")?;
+            let raw = network::read_payload(socket, size as usize)?;
+            retain(id, &raw)?;
+            socket.write_all(&[1])?;
+        }
     })
 }
 

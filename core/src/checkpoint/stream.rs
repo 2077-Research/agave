@@ -11,7 +11,10 @@ use {
         io::{Read, Write},
         net::SocketAddr,
         path::{Path, PathBuf},
-        sync::mpsc::{SyncSender, sync_channel},
+        sync::{
+            Mutex,
+            mpsc::{SyncSender, sync_channel},
+        },
         thread,
     },
     wincode::{SchemaRead, SchemaWrite},
@@ -147,7 +150,7 @@ pub(super) fn retain(dir: &Path, id: Block, bytes: &[u8]) -> Result<bool> {
 pub fn serve(
     addr: SocketAddr,
     egress: &'static str,
-    mut read: impl FnMut(Block) -> Result<Vec<u8>> + Send + 'static,
+    read: impl Fn(Block) -> Result<Vec<u8>> + Send + Sync + 'static,
 ) -> Result<()> {
     network::serve(addr, move |s| {
         let mut key = [0; 40];
@@ -162,13 +165,18 @@ pub fn serve(
     })
 }
 pub fn serve_source(addr: SocketAddr, ledger: &Path, secondary: PathBuf) -> Result<()> {
-    let mut store = network::live_ledger(ledger, secondary)?;
-    let mut budget = solana_turbine::block_stream::SourceBudget::from_env()?;
+    let store = Mutex::new(network::live_ledger(ledger, secondary)?);
+    let budget = solana_turbine::block_stream::SourceBudget::from_env()?.map(Mutex::new);
     serve(addr, "lan-original", move |id| {
-        store.catch_up_with_primary()?;
-        let raw = wincode::serialize(&Original::from_store(&store, id)?)?;
-        if let Some(budget) = &mut budget {
-            budget.limit(raw.len() + 4)?;
+        let original = {
+            let mut store = store.lock().unwrap();
+            store.catch_up_with_primary()?;
+            Original::from_store(&store, id)?
+        };
+        let raw = wincode::serialize(&original)?;
+        if let Some(budget) = &budget {
+            let delay = budget.lock().unwrap().reserve(raw.len() + 4)?;
+            thread::sleep(delay);
         }
         Ok(raw)
     })
