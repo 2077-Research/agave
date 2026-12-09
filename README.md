@@ -22,7 +22,7 @@ Each measurement window ran for 60 seconds after eight seconds of warmup. The 20
 
 ### Client-observed finality latency
 
-Latency runs from client dispatch to the first successful finalized status observed over RPC. The table uses the same trials as the throughput table. It counts samples dispatched during each measurement window that reached that status within the observation period, including ten seconds of follow-up. The unpaced client sent at different rates in the two topologies. RPC polling adds observation delay. [Archived latency data](benchmarks/wan-vs-lan/results/latency.json) · [Sampling and timing code](benchmarks/wan-vs-lan/observe.py)
+Latency runs from client dispatch to the first successful finalized status observed over RPC. The table uses the same trials as the throughput table. It counts samples dispatched during each measurement window that reached that status within the observation period, including ten seconds of follow-up. RPC polling adds observation delay. [Archived latency data](benchmarks/wan-vs-lan/results/latency.json) · [Sampling and timing code](benchmarks/wan-vs-lan/observe.py)
 
 | Slot target | LAN p50 / p95 / p99 (s) | LAN finalized / sampled | WAN p50 / p95 / p99 (s) | WAN finalized / sampled |
 | ---: | ---: | ---: | ---: | ---: |
@@ -31,6 +31,8 @@ Latency runs from client dispatch to the first successful finalized status obser
 | 50 ms | 2.03 / 4.36 / 5.11 | 2,093 / 20,129 | 1.13 / 3.11 / 3.19 | 598 / 3,341 |
 | 20 ms | 1.67 / 5.85 / 8.00 | 1,249 / 19,875 | 1.14 / 4.71 / 4.82 | 377 / 4,750 |
 | 10 ms | 1.50 / 4.84 / 5.42 | 578 / 19,748 | 1.11 / 2.67 / 4.68 | 285 / 5,054 |
+
+The LAN’s higher median finality latency came under heavier load. The unpaced client sent more transactions on LAN, and LAN finalized more transfers per second at every slot target. Queueing under that heavier load may explain part of the latency difference.
 
 ## Reproduce
 

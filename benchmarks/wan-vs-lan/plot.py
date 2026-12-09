@@ -12,12 +12,12 @@ from matplotlib.ticker import MultipleLocator
 
 
 HERE = Path(__file__).resolve().parent
-BACKGROUND = "#101923"
-PANEL = "#151f2b"
-GRID = "#2b394a"
-TEXT = "#f1f5fa"
-MUTED = "#a9b9cb"
-COLORS = {"lan": "#65dfca", "wan": "#ffba81"}
+BACKGROUND = "#0a0a0a"
+PANEL = "#19191a"
+GRID = "#333333"
+TEXT = "#fafafa"
+MUTED = "#999999"
+COLORS = {"lan": "#0cdee9", "wan": "#cccccc"}
 
 
 def main():
